@@ -43,7 +43,7 @@ STITCHGRAM_RELEASE=http://127.0.0.1:8931 sh scripts/install.sh
 
 A tag `v<version>` starts the [release workflow](../../.github/workflows/release.yml).
 
-1. The tag must equal [version.ts](../../packages/core/src/core/version.ts), and the full check must pass.
+1. The tag must equal [version.ts](../../packages/core/src/core/version.ts), and the full check must pass. A tag cannot be moved or deleted, so a release that fails gets the next version.
 2. A Mac builds the programs and the app, signs them, and Apple notarizes them.
 3. A separate job without a build signs the checksums. Only this job has the key of the releases.
 4. The signed files are installed on four clean systems.

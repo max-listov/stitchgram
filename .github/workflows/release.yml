@@ -23,8 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - name: The tag equals the version of the program
-        if: github.ref_type == 'tag'
-        run: grep -qxF "export const stitchGramVersion = \"${GITHUB_REF_NAME#v}\";" packages/core/src/core/version.ts
+        run: sh scripts/ci/release-version.sh
 
   verify:
     needs: version
