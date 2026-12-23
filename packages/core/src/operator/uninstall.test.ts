@@ -15,7 +15,7 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const installation = (): Installation => ({
-	root, sessions: accountSessions(root, "linux"), manager: null, signal: new AbortController().signal, ready: async () => true,
+	root, sessions: accountSessions(root, "linux"), manager: null, signal: new AbortController().signal, ready: async () => true, users: async () => new Map(),
 	person: { keys: () => Promise.reject(new Error("asked")), ask: () => Promise.reject(new Error("asked")), show() {} },
 	signIn: () => Promise.reject(new Error("signed in")),
 });

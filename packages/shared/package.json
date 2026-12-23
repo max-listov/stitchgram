@@ -1,7 +1,7 @@
 {
   "name": "@stitchgram/shared",
   "sdk": {
-    "version": "0.7.2",
+    "version": "0.8.0",
     "peerDependencies": {
       "stitchkit": ">=0.147.0 <0.150.0",
       "zod": "^4.6.7"
@@ -27,7 +27,7 @@
     "dev:sdk:status": "bun scripts/dev-sdk.ts --status"
   },
   "dependencies": {
-    "stitchkit": "^0.149.0",
+    "stitchkit": "^0.149.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -26,6 +26,40 @@ function readKey(path: string): string {
 	return z.string().regex(/^[A-Za-z0-9_-]{43}$/).parse(readFileSync(path, "utf8"));
 }
 
+export const localProfileFile = (home = homedir()) => filesIn(home).local;
+
+const loopback = (url: string, port: number) => {
+	const { protocol, hostname, port: found } = new URL(url);
+	return protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(hostname) && Number(found) === port;
+};
+
+/** The names of the profiles beside `local` that match. A broken profile matches nothing. */
+function otherProfiles(profiles: string, matches: (profile: Profile) => boolean): string[] {
+	if (!existsSync(profiles)) return [];
+	return readdirSync(profiles).filter((name) => {
+		if (!name.endsWith(".json") || name === "local.json") return false;
+		try {
+			return matches(readProfile(join(profiles, name)));
+		} catch {
+			return false;
+		}
+	}).map((name) => name.slice(0, -".json".length));
+}
+
+/** Points the `local` profile to the new port while the service is stopped, and names the others with the previous one. */
+export function moveLocalProfile(from: number, to: number, home = homedir()): { otherProfiles: string[] } {
+	const { local, profiles } = filesIn(home);
+	if (existsSync(local)) {
+		const profile = readProfile(local);
+		if (loopback(profile.url, from)) {
+			const url = new URL(profile.url);
+			url.port = String(to);
+			writeProfile(local, { ...profile, url: url.origin });
+		}
+	}
+	return { otherProfiles: otherProfiles(profiles, ({ url }) => loopback(url, from)) };
+}
+
 /** Bootstrap only at managed server startup; no unauthenticated account API. */
 export function managedOperatorKey(configured: string, port: number, home = homedir()): string {
 	if (configured) {
@@ -43,8 +77,7 @@ export function managedOperatorKey(configured: string, port: number, home = home
 		return token;
 	}
 	const profile = readProfile(files.local);
-	const url = new URL(profile.url);
-	if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || Number(url.port) !== port)
+	if (!loopback(profile.url, port))
 		throw new Error("Local profile must match the managed listener");
 	if (profile.token && profile.token !== token) throw new Error("Local profile has a different operator key");
 	if (!profile.token) writeProfile(files.local, { ...profile, token });
@@ -58,19 +91,9 @@ export function managedOperatorKey(configured: string, port: number, home = home
 export function replaceOperatorKey(port: number, home = homedir()): { otherProfiles: string[] } {
 	const files = filesIn(home);
 	const previous = managedOperatorKey("", port, home);
-	const holds = (name: string) => {
-		try {
-			return readProfile(join(files.profiles, name)).token === previous;
-		} catch {
-			// A broken profile has no key that could stop working.
-			return false;
-		}
-	};
-	const otherProfiles = readdirSync(files.profiles)
-		.filter((name) => name.endsWith(".json") && name !== "local.json" && holds(name))
-		.map((name) => name.slice(0, -".json".length));
+	const others = otherProfiles(files.profiles, ({ token }) => token === previous);
 	writeProfile(files.local, { ...readProfile(files.local), token: "" });
 	writeFileAtomicSync(files.key, newKey(), { mode: 0o600 });
 	managedOperatorKey("", port, home);
-	return { otherProfiles };
+	return { otherProfiles: others };
 }

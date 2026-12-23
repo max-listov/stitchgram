@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -7,6 +7,7 @@ import {
 	LAUNCHER_EXIT_NOT_LAUNCHD,
 	renderMacosLauncherSource,
 } from "stitchkit/service-host/macos";
+import { programPath } from "../host/service";
 import { readStitchGramIconSource, STITCHGRAM_APP } from "./bundle";
 import { macService, renderMacService } from "./launchd";
 import {
@@ -139,6 +140,9 @@ describe("StitchGram macOS service configuration via StitchKit", () => {
 		expect(xml).toContain(`<string>${EXPECTED.launcherPath}</string>`);
 		expect(xml).toContain("<key>ExitTimeOut</key>");
 		expect(xml).toContain("<integer>25</integer>");
+		// The app starts this file itself, so it needs the permission to run.
+		expect(xml).toMatch(/<key>STITCHGRAM_PROGRAM<\/key>\s*<string>.*\/packages\/core\/src\/cli\/index\.ts<\/string>/);
+		expect(statSync(programPath()).mode & 0o111).toBe(0o111);
 	});
 
 	test("a standalone program runs without the launcher, and an update changes the definition", () => {

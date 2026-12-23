@@ -10,10 +10,12 @@ import {
 	type ClientPackage,
 } from "stitchkit/files/packaging";
 import { z } from "zod";
+import { product } from "../src/product";
 
 const root = resolve(import.meta.dir, "..");
 const repoRoot = resolve(root, "../..");
 export const sdkName = "@stitchgram/sdk";
+const home = `https://github.com/${product.repository}`;
 const entries = {
 	".": join(root, "src/sdk.ts"),
 	"./testing": join(root, "src/testing.ts"),
@@ -79,7 +81,8 @@ const engines = z.strictObject({ node: versionRange, bun: versionRange });
 const packedManifest = z.object({
 	name: z.literal(sdkName),
 	version: z.string(),
-	private: z.literal(true),
+	private: z.literal(true).optional(),
+	publishConfig: z.strictObject({ access: z.literal("public") }).optional(),
 	type: z.literal("module"),
 	engines,
 	license: z.literal("MIT"),
@@ -95,7 +98,7 @@ function peerManifest(peer: string) {
 async function checkArchive(built: ClientPackage, bytes: Uint8Array) {
 	const files = await new Bun.Archive(bytes).files();
 	const manifest = files.get("package/package.json");
-	if (!manifest || !files.has("package/LICENSE") || files.size !== built.files.length) {
+	if (!manifest || !files.has("package/LICENSE") || !files.has("package/README.md") || files.size !== built.files.length) {
 		throw new Error("Packed SDK file list differs from the verified installation");
 	}
 	for (const { path } of built.files) {
@@ -147,12 +150,17 @@ export async function packageSdk(outDir: string | undefined, devVersion?: string
 			runtime: "node",
 			outDir: work,
 			manifest: {
-				private: true,
+				// A build for this computer must not reach a registry by accident.
+				...(devVersion === undefined ? { publishConfig: { access: "public" } } : { private: true }),
 				description: "Typed StitchGram clients for account operations and scoped bot tests.",
+				repository: { type: "git", url: `git+${home}.git`, directory: "packages/shared" },
+				homepage: `${home}/blob/main/docs/architecture/sdk.md`,
+				bugs: `${home}/issues`,
+				keywords: ["telegram", "sdk", "typescript", "mcp", "agents"],
 				engines: runtime.engines,
 				license: "MIT",
 			},
-			files: { LICENSE: join(repoRoot, "LICENSE") },
+			files: { LICENSE: join(repoRoot, "LICENSE"), "README.md": join(root, "README.md") },
 			proof: {
 				browserEntries,
 				typecheck: [join(root, "scripts/sdk-consumer-probe.ts")],
@@ -170,6 +178,7 @@ export async function packageSdk(outDir: string | undefined, devVersion?: string
 		const metadata = await checkArchive(built, bytes);
 		deepStrictEqual(metadata.peerDependencies, sdk.peerDependencies);
 		deepStrictEqual(metadata.engines, runtime.engines);
+		if ((metadata.private === true) === (metadata.publishConfig !== undefined)) throw new Error("The SDK must be either private or public");
 		if (metadata.version !== version) {
 			throw new Error("SDK archive version differs from the source package");
 		}
@@ -190,7 +199,7 @@ export async function packageSdk(outDir: string | undefined, devVersion?: string
 		}
 		return {
 			...report,
-			private: metadata.private,
+			private: metadata.private === true,
 			tarball: outDir ? join(outDir, report.archive) : null,
 			verified: true,
 			bundledModules: built.modules.length,

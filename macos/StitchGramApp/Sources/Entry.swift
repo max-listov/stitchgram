@@ -129,10 +129,9 @@ struct Verb {
 }
 
 extension Entry {
-  static let mainAccount = "main"
   var changes: Bool { kind != .read }
-  /// The chat whose photo stands for the record. Photos come from the main account, and its own is not the photo of another one.
-  var pictured: String? { target == "me" && account != Self.mainAccount ? nil : target }
+  /// The chat whose photo stands for the record. Without an account nobody knows who "me" is.
+  var pictured: String? { target == "me" && account == nil ? nil : target }
   var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
 
   var verb: Verb {

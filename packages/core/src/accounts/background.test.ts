@@ -35,6 +35,7 @@ test("a failed start is repeated with a new application until it succeeds", asyn
 	account.start();
 	await until(() => account.state() === "ready");
 	expect(attempts).toBe(3);
+	expect(account.problem()).toBeNull();
 	await account.stop();
 });
 
@@ -51,5 +52,6 @@ test("a session that only the operator can repair is tried once", async () => {
 	await until(() => account.state() === "failed");
 	await Bun.sleep(30);
 	expect(attempts).toBe(1);
+	expect(account.problem()).toBe("SESSION_SIGNED_OUT");
 	await account.stop();
 });

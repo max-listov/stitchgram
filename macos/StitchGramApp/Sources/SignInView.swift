@@ -10,6 +10,7 @@ struct SignInView: View {
     VStack(spacing: 0) {
       switch signIn.step {
       case .working(let text): working(text)
+      case .name: NameStep(signIn: signIn)
       case .keys: KeysStep(signIn: signIn)
       case .qr(let url): qr(url)
       case .phone:
@@ -41,11 +42,13 @@ struct SignInView: View {
 
   private func qr(_ url: String) -> some View {
     VStack(spacing: 0) {
-      Heading(title: "Sign in to Telegram", detail: "Scan this code with your phone.")
+      Heading(title: signIn.isNew ? "Add “\(signIn.account ?? "")”" : "Sign in to Telegram", detail: "Scan this code with your phone.")
       Spacer(minLength: 16)
       QRCode(text: url)
       Spacer(minLength: 16)
-      Steps(["Open **Telegram** on your phone", "Go to **Settings → Devices**", "Tap **Link Desktop Device**"])
+      Steps(signIn.isNew
+        ? ["Open **Telegram** on your phone and switch to the account that you add", "Go to **Settings → Devices**", "Tap **Link Desktop Device**"]
+        : ["Open **Telegram** on your phone", "Go to **Settings → Devices**", "Tap **Link Desktop Device**"])
       Spacer(minLength: 16)
       Button("Use Phone Number Instead") { signIn.use(phone: true) }.buttonStyle(.link)
     }
@@ -55,11 +58,13 @@ struct SignInView: View {
     VStack(spacing: 0) {
       Spacer()
       Mark(symbol: "checkmark", tint: .green)
-      Heading(title: "StitchGram is ready", detail: name.map { "Signed in as \($0)." } ?? "Telegram is connected.").padding(.top, 18)
-      Text("It runs in the background and starts again after a restart. Look for the paper plane in the menu bar.")
+      Heading(title: signIn.isNew ? "The account is added" : "StitchGram is ready", detail: name.map { "Signed in as \($0)." } ?? "Telegram is connected.").padding(.top, 18)
+      Text(signIn.isNew
+        ? "Programs use it by the name “\(signIn.account ?? "")”. A key for its chats opens nothing else."
+        : "It runs in the background and starts again after a restart. Look for the paper plane in the menu bar.")
         .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.top, 10)
       Spacer()
-      if signIn.purpose == .setup {
+      if signIn.purpose == .setup || signIn.isNew {
         MainButton("Give an Agent a Key", action: openAccess)
         Button("Later", action: close).buttonStyle(.link).padding(.top, 12)
       } else {
@@ -81,6 +86,34 @@ struct SignInView: View {
       Button("Close", action: close).buttonStyle(.link).padding(.top, 12)
     }
   }
+}
+
+/// The service's own name for a new account. Telegram does not see it.
+private struct NameStep: View {
+  let signIn: SignIn
+  @State private var name: String
+
+  init(signIn: SignIn) {
+    self.signIn = signIn
+    var taken: [String] = []
+    if case .add(let names) = signIn.purpose { taken = names }
+    _name = State(initialValue: ServiceAccount.suggestion(taken: taken))
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Spacer()
+      Mark(symbol: "person.badge.plus", tint: Color(nsColor: AppIdentity.blue))
+      Heading(title: "Add an account", detail: "Give it a short name. Programs choose the account by it.").padding(.top, 18)
+      InputField(example: "work", text: $name, good: ServiceAccount.isName(name), wrong: signIn.mistake != nil, starts: true)
+        .onSubmit(send).frame(width: 280).padding(.top, 24)
+      MistakeLine(text: signIn.mistake ?? "")
+      Text("Lowercase letters, digits and hyphens").font(.callout).foregroundStyle(.secondary)
+      Spacer()
+      MainButton("Continue", action: send).disabled(!ServiceAccount.isName(name))
+    }
+  }
+  private func send() { signIn.answer(name: name) }
 }
 
 /// The two values that Telegram gives to every app.

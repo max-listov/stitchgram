@@ -60,7 +60,7 @@ struct ProblemActions: View {
       Button("Connect Telegram…") { store.openSignIn?(.setup) }
     } else if problem == .unreachable, store.managesLocalService {
       LocalServiceButton(action: .start, store: store)
-      if store.signsIn { Button("Sign In Again…") { store.openSignIn?(.again(account: ServiceStore.mainAccount)) } }
+      if store.managesAccounts { Button("Sign In Again…") { store.openSignIn?(.again(account: ServiceStore.mainAccount)) } }
     }
   }
 }

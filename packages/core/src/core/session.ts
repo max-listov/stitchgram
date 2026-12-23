@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { open, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { MAIN_ACCOUNT } from "@stitchgram/shared";
+import { MAIN_ACCOUNT, type SessionProblem } from "@stitchgram/shared";
 import { writeFileAtomic } from "stitchkit/files";
 import { commandPrefix } from "./paths";
 
@@ -12,7 +12,7 @@ import { commandPrefix } from "./paths";
  */
 export class SessionRejected extends Error {
 	constructor(
-		readonly code: "SESSION_MISSING" | "SESSION_NOT_PRIVATE" | "SESSION_LOCKED" | "SESSION_SIGNED_OUT" | "SESSION_DUPLICATE",
+		readonly code: SessionProblem,
 		message: string,
 		options?: ErrorOptions,
 	) {

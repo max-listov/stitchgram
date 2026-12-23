@@ -11,11 +11,10 @@ enum LocalService {
     .appending(path: "Library/LaunchAgents/\(label).plist")
   static let log = FileManager.default.homeDirectoryForCurrentUser
     .appending(path: "Library/Logs/stitchgram-service.log")
-  /// The development app shows invented data and leaves the real service alone.
-  static var isInstalled: Bool { !AppIdentity.isDevelopment && FileManager.default.fileExists(atPath: agent.path) }
-  /// The program that launchd starts.
-  static var program: String? {
-    (NSDictionary(contentsOf: agent)?["ProgramArguments"] as? [String])?.first
+  /// Invented data has an invented service. It is there as soon as its own connection is.
+  static var isInstalled: Bool {
+    if Tool.invented != nil { return FileManager.default.fileExists(atPath: Profile.folder.appending(path: "local.json").path) }
+    return !AppIdentity.isDevelopment && FileManager.default.fileExists(atPath: agent.path)
   }
 
   /// A loopback address can be a tunnel to another computer. Its service must not be
@@ -31,6 +30,7 @@ enum LocalService {
   }
 
   static func perform(_ action: Action) async throws {
+    guard Tool.invented == nil else { throw Refusal(errorDescription: "This service is invented, so nothing can stop it.") }
     if action != .start {
       // launchd sends SIGTERM and waits, so the service can finish open operations.
       let result = await launchctl("bootout", "\(domain)/\(label)")

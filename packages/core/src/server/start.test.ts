@@ -17,6 +17,8 @@ beforeEach(async () => {
 	const copy = join(root, "packages", "core");
 	mkdirSync(copy, { recursive: true });
 	for (const name of ["src", "package.json", "tsconfig.json"]) cpSync(join(core, name), join(copy, name), { recursive: true });
+	mkdirSync(join(root, "scripts"));
+	cpSync(join(core, "../../scripts/install.sh"), join(root, "scripts", "install.sh"));
 	symlinkSync(join(core, "node_modules"), join(copy, "node_modules"));
 	const saved = new StringSession("");
 	saved.setDC(2, "192.0.2.1", 443);

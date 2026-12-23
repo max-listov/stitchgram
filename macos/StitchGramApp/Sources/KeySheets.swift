@@ -45,7 +45,7 @@ struct GrantSheet: View {
     let now = Date.now
     let active = grant.isActive(at: now)
     SheetFrame(action: action) {
-      PeerTitle(photos: store.photos, id: grant.peer, name: grant.botName, detail: "\(grant.lastUse(now: now)) · \(grant.end(now: now))")
+      PeerTitle(photos: store.photos.of(store.name(of: grant.account)), id: grant.peer, name: grant.botName, detail: "\(grant.lastUse(now: now)) · \(grant.end(now: now))")
     } content: {
       if active {
         SwiftUI.Section("Limits") {
@@ -99,6 +99,7 @@ struct GrantSheet: View {
 /// Choose a bot, set the limits, take the key. The service shows a key only once.
 struct NewKeySheet: View {
   let store: ServiceStore
+  let account: String
   @Environment(\.dismiss) private var dismiss
   @State private var bot: Peer?
   @State private var key: String?
@@ -112,8 +113,9 @@ struct NewKeySheet: View {
   @State private var allowMedia = false
   @State private var action = SheetAction()
 
-  init(store: ServiceStore, bot: Peer? = nil, key: String? = nil) {
+  init(store: ServiceStore, account: String, bot: Peer? = nil, key: String? = nil) {
     self.store = store
+    self.account = account
     _bot = State(initialValue: bot)
     _key = State(initialValue: key)
   }
@@ -121,22 +123,22 @@ struct NewKeySheet: View {
   var body: some View {
     if let bot {
       if let key {
-        KeyReady(key: key) { PeerTitle(photos: store.photos, id: bot.id, name: bot.title, detail: "The key is ready") }
+        KeyReady(key: key) { PeerTitle(photos: store.photos.of(account), id: bot.id, name: bot.title, detail: "The key is ready") }
       } else {
         settings(bot)
       }
     } else {
-      PeerPicker(store: store, title: "New Key for a Bot", prompt: "Bot name or @username", kinds: [.bot], taken: taken, takenNote: "Has a key") { bot = $0 }
+      PeerPicker(store: store, account: account, title: "New Key for a Bot", prompt: "Bot name or @username", kinds: [.bot], taken: taken, takenNote: "Has a key") { bot = $0 }
     }
   }
   private var taken: Set<String> {
-    Set((store.access?.grants ?? []).filter { $0.isActive(at: .now) }.map(\.peer))
+    Set((store.access?.grants ?? []).filter { $0.isActive(at: .now) && store.shows($0.account, in: account) }.map(\.peer))
   }
   private var fields: [String] { [holder, project, task].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } }
 
   private func settings(_ bot: Peer) -> some View {
     SheetFrame(action: action) {
-      PeerTitle(photos: store.photos, id: bot.id, name: bot.title, detail: bot.facts)
+      PeerTitle(photos: store.photos.of(account), id: bot.id, name: bot.title, detail: bot.facts)
     } content: {
       SwiftUI.Section {
         TextField("Holder", text: $holder, prompt: Text("Agent or person"))
@@ -157,7 +159,7 @@ struct NewKeySheet: View {
       Spacer()
       Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
       Button("Create Key") {
-        action.run({ key = try await store.issue(input(bot)) }, then: {})
+        action.run({ key = try await store.issue(input(bot), for: account) }, then: {})
       }
       .keyboardShortcut(.defaultAction).disabled(action.working || fields.contains(""))
     }
@@ -203,6 +205,10 @@ struct KeyReady<Title: View>: View {
 }
 
 enum Clipboard {
+  static func copy(_ text: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+  }
   /// Clipboard managers that follow this mark do not keep the value.
   static func copySecret(_ text: String) {
     let board = NSPasteboard.general

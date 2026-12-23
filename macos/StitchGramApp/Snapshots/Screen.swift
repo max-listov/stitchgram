@@ -114,7 +114,7 @@ import SwiftUI
     @State private var open = false
     var body: some View {
       Color.clear.onAppear { open = true }.sheet(isPresented: $open) {
-        ChatKeySheet(store: store, name: "Work assistant", chats: store.access?.keys.first { $0.writing == .allow }?.chats ?? [], writing: .allow)
+        ChatKeySheet(store: store, account: "main", name: "Work assistant", chats: store.access?.keys.first { $0.writing == .allow }?.chats ?? [], writing: .allow)
       }
     }
   }

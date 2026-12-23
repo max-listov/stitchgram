@@ -9,7 +9,7 @@
  * FIXTURE_LIVE=1 adds a call every few seconds. FIXTURE_ANY_APP=1 lets a development app
  * change the people list. Without it only the installed app can, as in the real service.
  * FIXTURE_HOST replaces the name of this computer in screenshots.
- * FIXTURE_ACCOUNTS=2 adds a second Telegram account that is still connecting.
+ * FIXTURE_ACCOUNTS=3 adds two more Telegram accounts: one for work, and one that is signed out.
  */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -27,6 +27,7 @@ import { activityService } from "../src/activity/service";
 import { ChatKeyStore } from "../src/access/key-store";
 import { keyServices } from "../src/access/keys";
 import { recipientsService } from "../src/access/recipients";
+import { accountRouter, type RoutedServices } from "../src/accounts/router";
 import { type ActivityStart, ActivityStore } from "../src/activity/store";
 import { telegramSurface } from "../src/server/surface";
 import { testingServices } from "../src/testing/service";
@@ -39,7 +40,7 @@ const env = z.object({
 	FIXTURE_STATE: z.string().startsWith("/").optional(),
 	FIXTURE_LIVE: z.literal("1").optional(),
 	FIXTURE_ANY_APP: z.literal("1").optional(),
-	FIXTURE_ACCOUNTS: z.literal("2").optional(),
+	FIXTURE_ACCOUNTS: z.literal("3").optional(),
 	FIXTURE_HOST: z.string().min(1).optional(),
 }).parse(process.env);
 if (env.FIXTURE_STATE) mkdirSync(env.FIXTURE_STATE, { recursive: true, mode: 0o700 });
@@ -51,6 +52,7 @@ const store = new ActivityStore(file("activity.sqlite"), () => clock ?? Date.now
 const grants = new TestStore(file("testing.sqlite"));
 const keys = new ChatKeyStore(file("access.sqlite"));
 const peers = new KnownPeers();
+const workPeers = new KnownPeers();
 const owner = { id: "512000100", name: "Emma Miller", username: "emmamiller_demo" };
 const news = { id: "-100200300", title: "Product News", username: "product_news_demo" };
 const team = { id: "-100200400", title: "Work Team", username: null };
@@ -65,15 +67,22 @@ peers.add({ ...news, kind: "channel" });
 for (const peer of [team, family]) peers.add({ ...peer, kind: "group" });
 for (const peer of [maya, tom, leo]) peers.add({ ...peer, kind: "person" });
 for (const peer of [helper, shop, booking]) peers.add({ ...peer, kind: "bot" });
-let policy: WatchConfig = {
-	enabled: false, wakeTarget: "", wakeOn: "private", until: new Date(0).toISOString(), replyGuard: true,
-	replyAllowlist: [{ id: Number(maya.id), note: "Design review on Friday" }, { id: Number(tom.id), note: "" }],
-};
+const colleague = { id: "512000901", name: "Emma at Work", username: "emmawork_demo" };
+const launch = { id: "-100200600", title: "Launch Plan", username: null };
+const nina = { id: "512000902", title: "Nina Park", username: "ninapark_demo" };
+workPeers.add({ ...launch, kind: "group" });
+workPeers.add({ ...nina, kind: "person" });
+const allowing = (replyAllowlist: WatchConfig["replyAllowlist"]): WatchConfig => ({
+	enabled: false, wakeTarget: "", wakeOn: "private", until: new Date(0).toISOString(), replyGuard: true, replyAllowlist,
+});
 
 const connected = () => ({ state: "connected" as const, connected: true, observedAt: new Date().toISOString() });
 const accounts: ActivityOverview["accounts"] = [
-	{ account: "main", state: "ready", profile: owner, connection: connected() },
-	...(env.FIXTURE_ACCOUNTS ? [{ account: "work", state: "connecting" as const, profile: null, connection: null }] : []),
+	{ account: "main", state: "ready", problem: null, profile: owner, connection: connected() },
+	...(env.FIXTURE_ACCOUNTS ? [
+		{ account: "work", state: "ready" as const, problem: null, profile: colleague, connection: connected() },
+		{ account: "travel", state: "failed" as const, problem: "SESSION_SIGNED_OUT" as const, profile: null, connection: null },
+	] : []),
 ];
 /** The booking bot has no photo, so the app shows its first letter. */
 const photos: Record<string, string> = {
@@ -108,6 +117,7 @@ function seed() {
 	const editor = keys.issue({ ...limits, name: "Channel editor", chats: [news], writing: "ask" }, owner.id).key;
 	const work = keys.issue({ ...limits, name: "Work assistant", chats: [team, maya], writing: "allow" }, owner.id).key;
 	for (const id of [digest.id, editor.id, work.id]) keys.spend(id, false);
+	if (env.FIXTURE_ACCOUNTS) keys.issue({ ...limits, name: "Launch notes", chats: [launch], writing: "deny" }, colleague.id);
 	const post = "Version 2.0 is out. Your folders now sync on every device.";
 	keys.ask(editor.id, {
 		operation: "sendMessage", chat: news, input: { channel: news.id, message: post }, messages: [], fields: [{ name: "message", value: post }],
@@ -158,49 +168,65 @@ const account = implement(defineContract({ prefix: "", scope: "account" }, { sen
 	sendMessage: () => ({ ok: true as const, messageId: 7 }),
 	getMessages: () => ({ ok: true as const, messages: [] }),
 });
-const client = new TelegramClient(new StringSession(""), 1, "fixture", {});
-const user = (id: string, bot: boolean) => new Api.User({ id: bigInt(id), bot, firstName: peers.get(id)?.title ?? owner.name });
-// Issuing a key verifies the bot with these three requests.
-Object.assign(client, {
-	getMe: async () => user(owner.id, false),
-	getEntity: async (id: unknown) => user(String(id), peers.get(String(id))?.kind === "bot"),
-	getMessages: async () => [],
-});
 const anyApp = env.FIXTURE_ANY_APP ? { trusted: async () => true } : {};
-const journal = activityJournal({ store, account: () => ({ name: "main", peers }), grant: (id) => grants.get(id), chatKey: (id) => keys.get(id) });
-const calls = journal.record(account);
-const chats = keyServices({
-	store: keys, accountId: owner.id, peers, ...anyApp,
-	findUsername: async () => null, findId: async () => null,
-	call: async (operation, ctx) => calls.methods[operation]?.handler(ctx),
-	wait: (work, signal) => work(signal ?? new AbortController().signal),
-});
-const surface = telegramSurface(
-	account, env.FIXTURE_TOKEN, () => ({ application: { ready: true } }),
-	{ ...testingServices(client, grants), chats: { ...chats, writes: (id) => keys.get(id).writing !== "deny" },
-		resolve: { bot: (token) => grants.resolve(token), chats: (token) => keys.resolve(token) } },
-	{
-		journal,
-		store,
-		source: activityService({
-			host: env.FIXTURE_HOST ?? machineName(),
-			store,
-			account: owner,
-			connection: connected,
-			accounts: () => accounts,
-			grants: () => grants.overview(),
-			keys,
-			findUsername: async () => null,
-			peers,
-			photo,
-			recipients: () => policy,
+const clients: TelegramClient[] = [];
+/** One invented account behind the real services: its own chats, people and photos. */
+function fixtureAccount(name: string, me: typeof owner, known: KnownPeers, people: WatchConfig["replyAllowlist"]) {
+	const client = new TelegramClient(new StringSession(""), 1, "fixture", {});
+	clients.push(client);
+	const user = (id: string, bot: boolean) => new Api.User({ id: bigInt(id), bot, firstName: known.get(id)?.title ?? me.name });
+	// Issuing a key verifies the bot with these three requests.
+	Object.assign(client, {
+		getMe: async () => user(me.id, false),
+		getEntity: async (id: unknown) => user(String(id), known.get(String(id))?.kind === "bot"),
+		getMessages: async () => [],
+	});
+	let policy = allowing(people);
+	const activity = activityService({
+		host: env.FIXTURE_HOST ?? machineName(),
+		store, keys, peers: known, account: me, connection: connected,
+		accounts: () => accounts,
+		grants: () => grants.overview(),
+		findUsername: async () => null,
+		photo: async (id) => (me === owner || id !== "me" ? photo(id) : null),
+		recipients: () => policy,
+	});
+	const services: RoutedServices = {
+		account, ...testingServices(client, grants),
+		...keyServices({
+			store: keys, accountId: me.id, peers: known, ...anyApp,
+			findUsername: async () => null, findId: async () => null,
+			call: async (operation, ctx) => calls.methods[operation]?.handler(ctx),
+			wait: (work, signal) => work(signal ?? new AbortController().signal),
 		}),
 		recipients: recipientsService({
-			peer: async (id) => peers.get(id),
+			peer: async (id) => known.get(id),
 			...anyApp,
 			list: { load: () => policy, save: (next) => { policy = next; } },
 		}),
+		activity: activity.service,
+	};
+	return { name, id: me.id, peers: known, services, activity };
+}
+const main = fixtureAccount("main", owner, peers, [{ id: Number(maya.id), note: "Design review on Friday" }, { id: Number(tom.id), note: "" }]);
+const router = accountRouter([
+	main,
+	...(env.FIXTURE_ACCOUNTS ? [
+		fixtureAccount("work", colleague, workPeers, [{ id: Number(nina.id), note: "Launch on Monday" }]),
+		{ name: "travel", id: null, peers: new KnownPeers(), services: null },
+	] : []),
+], { bot: (id) => grants.get(id).account, chats: (id) => keys.get(id).account });
+const route = (kind: keyof RoutedServices) => router.route(kind, main.services[kind]);
+const journal = activityJournal({ store, account: router.find, grant: (id) => grants.get(id), chatKey: (id) => keys.get(id) });
+const calls = journal.record(route("account"));
+const surface = telegramSurface(
+	route("account"), env.FIXTURE_TOKEN, () => ({ application: { ready: true } }),
+	{
+		testAdmin: route("testAdmin"), test: route("test"),
+		chats: { keys: route("keys"), key: route("key"), writes: (id) => keys.get(id).writing !== "deny" },
+		resolve: { bot: (token) => grants.resolve(token), chats: (token) => keys.resolve(token) },
 	},
+	{ journal, store, source: { ...main.activity, service: route("activity") }, recipients: route("recipients") },
 );
 const server = createServer({
 	hostname: "127.0.0.1", port: env.FIXTURE_PORT, ...surface.config,
@@ -216,7 +242,7 @@ async function stop() {
 	surface.disconnect();
 	await server.shutdown({ gracePeriodMs: 500, forceTimeoutMs: 500 });
 	await surface.close();
-	await client.destroy();
+	for (const client of clients) await client.destroy();
 	store.close();
 	grants.close();
 	keys.close();

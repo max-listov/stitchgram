@@ -22,7 +22,7 @@ Each client chooses the peer and the action. A file operation uses an explicit a
 | Component | Responsibility |
 | --- | --- |
 | `@stitchgram/shared` | Named Zod schemas, operation contracts and file formats |
-| [`@stitchgram/sdk`](architecture/sdk.md) | Typed HTTP clients for operators, chat keys and bot tests, distributed as a private archive |
+| [`@stitchgram/sdk`](architecture/sdk.md) | Typed HTTP clients for operators, chat keys and bot tests, distributed with each release |
 | `@stitchgram/core` | Telegram adapter, services, archive library, [activity journal](architecture/activity-journal.md), HTTP server, CLI and MCP |
 | [macOS app](architecture/mac-app.md) | An optional view of the journal, access and service state |
 | Calling application | Channel selection, editorial decisions, user interface and content storage |

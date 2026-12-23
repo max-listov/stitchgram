@@ -140,3 +140,31 @@ jobs:
           fi
           gh release upload "$GITHUB_REF_NAME" --clobber sealed/*
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+
+  sdk:
+    # Off until the npm organization exists and trusts this workflow: set the variable NPM_SDK to true.
+    if: github.ref_type == 'tag' && vars.NPM_SDK == 'true'
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sealed
+          path: sealed
+      - name: Publish the SDK of this release to npm
+        run: bun packages/core/scripts/publish-sdk.ts sealed

@@ -3,7 +3,7 @@ title: Install and run the service
 description: Install StitchGram, sign in to Telegram, keep the service running on macOS or Linux and give each client its own profile.
 status: active
 created: 2026-12-22 17:11 +04:00
-updated: 2026-12-22 21:18 +04:00
+updated: 2026-12-23 09:25 +04:00
 type: guide
 ---
 
@@ -68,14 +68,18 @@ stitchgram login --name work   # add another account
 stitchgram serve               # run in this terminal instead of the background
 stitchgram logout --confirm    # end the session at Telegram and delete it here; add --name work for another account
 stitchgram rotate_key --confirm # replace the operator key; the previous one stops working at once
+stitchgram change_port --port 3040 --confirm # move the service; the previous port comes back if it does not start
+stitchgram update --check      # look for a newer release; without --check, install it
 stitchgram uninstall           # the session, keys and journal stay; with --signOut the session ends first
 ```
 
-`login`, `logout` and `rotate_key` pause the service and start it again, also after a failure. Without the main account the service cannot run, so `logout` of that account also removes the service. The answer names the accounts that are still signed in; sign each one out with `--name`. Run `stitchgram setup` to connect again.
+The [Mac app](../architecture/mac-app.md#manage-the-service) has all of this in **Service**.
+
+`login`, `logout`, `rotate_key` and `change_port` pause the service and start it again, also after a failure. The sign-in of a new account restarts it only at the end. Without the main account the service cannot run, so `logout` of that account also removes the service. The answer names the accounts that are still signed in; sign each one out with `--name`. Run `stitchgram setup` to connect again.
 
 If Telegram does not confirm the end of a session, it stays saved here and the command says so. You can always end a session on the phone: **Telegram → Settings → Devices**.
 
-After `rotate_key` the answer names the profiles of this computer that still have the previous key. Other computers and MCP clients with that key need the new one too. Keys for chats and bots stay valid. An installed program keeps its state in `~/.config/stitchgram/`: configuration in `.env`, the operator key and profiles. All of these files are private. [The session](../architecture/stitchkit-foundation.md#where-the-session-is-kept) is in the login keychain on macOS and in the same folder on Linux.
+After `rotate_key` and `change_port` the answer names the profiles of this computer that still have the previous key or port. Other computers and MCP clients need the new one too. If `API_PORT` is set in the environment, change the port there. `update` runs the [installer](#install) that the program carries, with the same signature check. A checkout updates with Git instead. Keys for chats and bots stay valid. An installed program keeps its state in `~/.config/stitchgram/`: configuration in `.env`, the operator key and profiles. All of these files are private. [The session](../architecture/stitchkit-foundation.md#where-the-session-is-kept) is in the login keychain on macOS and in the same folder on Linux.
 
 The setup writes `.env`. These lines are optional, and the service reads them when it starts:
 
@@ -150,5 +154,7 @@ Set `PROFILE_FILE` to that file's path and import it under a distinct name.
 ```sh
 stitchgram configure --name workstation --file "$PROFILE_FILE"
 ```
+
+To keep the credential out of files, use `--file -` and give the JSON through standard input. `stitchgram remove_profile --name workstation --confirm` deletes a profile.
 
 The CLI stores named profiles in `~/.config/stitchgram/profiles/<name>.json` with mode `0600`. Select this one with `--profile workstation`. An explicitly named profile must exist. Give an agent a [chat key](../architecture/chat-keys.md) and a test runner a bot grant, never the operator key.

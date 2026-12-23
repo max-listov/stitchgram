@@ -7,7 +7,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private lazy var window = MainWindow(store: store)
   private lazy var quitting = Quitting(leave: { [weak self] in self?.window.close() })
   private lazy var signIn = SignInWindow(
-    onClose: { [weak self] in self?.store.connect() }, openAccess: { [weak self] in self?.window.show(.access) })
+    onClose: { [weak self] in self?.store.connect() }, openAccess: { [weak self] in
+      self?.store.choose($0)
+      self?.window.show(.access)
+    })
   private var status: StatusBar?
   /// The first window waits for the first answer of the service, because a new Mac needs the sign-in instead.
   private var opensWindow = false

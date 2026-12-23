@@ -3,13 +3,13 @@ title: macOS app
 description: The optional menu bar app, its installation, and its boundary with the service.
 status: active
 created: 2026-12-22 12:05 +04:00
-updated: 2026-12-23 06:38 +04:00
+updated: 2026-12-23 09:25 +04:00
 type: architecture
 ---
 
 # macOS app
 
-The app shows what the service does. The menu bar panel lists the latest calls. The window has the full [journal](activity-journal.md), everyone who has access, and the service state. The owner can also grant, change and revoke access there.
+The app shows what the service does. The menu bar panel lists the latest calls. The window has the full [journal](activity-journal.md), everyone who has access, and the service with its accounts. The owner can grant, change and revoke access there, add and sign out accounts, and manage the service of this Mac.
 
 **The app is optional.** It holds no Telegram session. Without it, the service, CLI, SDK, HTTP and MCP work completely. On Linux there is no app and nothing else is missing.
 
@@ -31,9 +31,9 @@ The archive is signed and not notarized. The CLI installs it without a warning. 
 
 On a new Mac the app opens the sign-in window by itself: the two values from Telegram, a code to scan, and the password if the account has one. **Use Phone Number Instead** asks for the number and the code from Telegram. When the service reports that it is signed out, the same window signs in again.
 
-The app draws the questions and nothing more. It starts `~/.local/bin/stitchgram setup --screen app` or `login --screen app` and exchanges [JSON lines](../../packages/core/src/operator/conversation.ts) with it over standard input and output. The program talks to Telegram, and the app stores no answer. When the window closes, the sign-in ends and a paused service starts again.
+The app draws the questions and nothing more. It starts the StitchGram program with `setup --screen app` or `login --screen app` and exchanges [JSON lines](../../packages/core/src/operator/conversation.ts) with it over standard input and output. The program talks to Telegram, and the app stores no answer. When the window closes, the sign-in ends and a paused service starts again.
 
-A service from a checkout signs in from its own terminal, so the app shows no window for it.
+The app starts the program that installed the service, because every installation has its own configuration. The service's launchd file names it in `STITCHGRAM_PROGRAM`, so a service from a checkout signs in from the app too. A service that an older version set up does not have this name. Run the installer again, or `bun run service:install` in the checkout.
 
 ## Panel
 
@@ -77,7 +77,31 @@ One chat key has one notification for all its waiting writes, and it goes away w
 
 ## Several accounts
 
-When the service has [more than one account](several-accounts.md), the Service view lists the others with their state, and a record names its account. The app itself works with the main account: chat search, photos, new keys and the people list are its own.
+Service lists every [account](several-accounts.md) with its state. **Add Account…** asks for a short name and shows a code to scan. Switch to the new account on the phone first. The service works until the sign-in is complete, and then it restarts. If you close the window, nothing changes. **Sign In…** appears next to an account whose session has ended.
+
+**Sign Out…** in the menu of an account ends its session at Telegram. It asks for a confirmation and for Touch ID or the Mac password. The service cannot run without `main`, so signing that account out also removes the service.
+
+With several accounts, Access has a choice of the account. Chat search, photos, new keys and the people list belong to the chosen one. Requests that wait for you come from every account, and each one names its own. A key whose account is not connected stays visible under `main` with a mark, so you can still revoke it.
+
+## Manage the service
+
+These controls appear for the service that launchd runs on this Mac. The app runs the same [commands](../guide/service.md#manage-the-service) that you can run in a terminal.
+
+| In Service | What it does |
+| --- | --- |
+| Restart, Stop, Start | Asks first when calls can be interrupted |
+| Updates | Looks for a release. **Install** checks its signature, replaces the program, restarts the service and opens the new app |
+| Owner key | Replaces the key. The previous one stops working at once, and the app names the connections that still have it |
+| Port | Moves the service. If it does not start on the new port, the previous one comes back |
+| Uninstall StitchGram… | Removes the service, the app and the program. By default every account signs out first |
+
+Everything except the first row asks for Touch ID or the Mac password before it changes something. A service from a checkout has no install and uninstall buttons: Git updates it, and `bun run service:uninstall` removes it.
+
+Two settings stay in files, because each one opens your messages to something outside the app: [forwarding of incoming messages](durable-events.md) and [listening on the network](../guide/service.md#manage-the-service).
+
+## Connections
+
+A connection is a saved [profile](../guide/service.md#profiles): an address and an owner key. **Add Connection…** asks the service first and saves only a connection that works. It warns about plain HTTP outside this Mac. macOS lets the app use plain HTTP only inside the local network. The key goes to the program through standard input and never through its arguments.
 
 ## Move between views
 
@@ -91,11 +115,11 @@ A record links to all activity of its caller, to all activity in its chat, and t
 | Started by | launchd | The user, or macOS at login when the user turns that on |
 | Owns | Telegram session, authorization, journal | Window state and the selected connection |
 
-- The app reads the CLI's [profiles](../guide/service.md#profiles) and never writes them. It skips bot keys and keys for chosen chats, because they cannot open the journal. A profile for a service on another computer works the same way.
+- The app reads the [profiles](../guide/service.md#profiles), and the StitchGram program writes them. The app skips bot keys and keys for chosen chats, because they cannot open the journal. A profile for a service on another computer works the same way.
 - It uses the public operator interface: the live journal feed, history pages, the access list, chat search, profile photos, keys, decisions about waiting writes and the people list. It cannot write a message of its own.
 - Photos come from the service. The app makes no Telegram requests and keeps photos only in memory. A peer without a photo shows its first letter.
 - A caller that names its agent runtime has the mark of Claude, Codex, OpenCode, Gemini, Cursor or Antigravity. The [build](../../packages/core/src/macos/app/agent-icons.ts) draws the marks from `@lobehub/icons-static-svg` and puts them in the app. Another runtime is shown by its name.
-- Start, Stop and Restart appear only for the service that launchd runs on the same Mac. A loopback address that leads to another computer does not show them.
+- The controls of the service appear only for the one that launchd runs on the same Mac. A loopback address that leads to another computer does not show them.
 
 ## Source
 
@@ -108,7 +132,7 @@ bun run --cwd packages/core app:snapshot "$OUTPUT_DIR"
 bun run --cwd packages/core app:snapshot "$OUTPUT_DIR" --screen
 ```
 
-`app:dev` and `app:snapshot` use a [fixture service](../../packages/core/scripts/fixture-service.ts). They never touch the account or saved profiles.
+`app:dev` and `app:snapshot` use a [fixture service](../../packages/core/scripts/fixture-service.ts) and a [fixture program](../../packages/core/scripts/fixture-program.ts). They never touch the account or saved profiles.
 
 Without `--screen`, the snapshots are for layout checks only. They have no glass, shadows or accent colors. With `--screen`, the command makes the four pictures of the README. It covers a part of the main screen for a few seconds and photographs the live windows over a backdrop. It waits until nobody types and no other program keeps a small window over the scene. It takes the keyboard for a moment and gives it back. The terminal needs the Screen Recording permission.
 

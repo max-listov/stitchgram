@@ -36,7 +36,7 @@ struct PanelView: View {
   private var header: some View {
     HStack(spacing: 10) {
       if let account = store.overview?.account {
-        Avatar(photos: store.photos, peer: account.id, name: account.name, size: 34)
+        Avatar(photos: store.photos.of(ServiceStore.mainAccount), peer: account.id, name: account.name, size: 34)
       } else {
         Image(nsImage: AppIdentity.planeIcon(26)).renderingMode(.template)
           .foregroundStyle(Color(nsColor: AppIdentity.blue)).accessibilityHidden(true)
@@ -203,8 +203,7 @@ private struct CopyText: View {
   @State private var copied = false
   var body: some View {
     Button {
-      NSPasteboard.general.clearContents()
-      NSPasteboard.general.setString(text, forType: .string)
+      Clipboard.copy(text)
       copied = true
     } label: {
       // The hidden text keeps the width, so the line does not jump.

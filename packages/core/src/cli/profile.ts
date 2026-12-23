@@ -25,11 +25,3 @@ export function profileStore(
 			`stitchgram configure --name ${name} --file <private-profile.json>`,
 	});
 }
-export const configureInput = z.strictObject({
-	name: z.string().min(1),
-	file: z.string().min(1),
-});
-export const configureOutput = z.object({
-	profile: z.string(),
-	path: z.string(),
-});

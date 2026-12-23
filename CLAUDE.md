@@ -17,7 +17,7 @@ Read the [vision](docs/VISION.md) and [runtime contract](docs/architecture/stitc
 
 ## Runtime safety
 
-One managed service owns the session. Check the listener and process owner before a manual start or restart. Run interactive login only with the service stopped. Preserve local configuration, sessions, operator keys, profiles, grants and event state.
+One managed service owns the session. Check the listener and process owner before a manual start or restart. Sign in to an existing account only with the service stopped, which `login` does itself. A new account has a session that nothing uses yet, so the service can work. Preserve local configuration, sessions, operator keys, profiles, grants and event state.
 
 Authorize operations on the server. Keep account and scoped test access separate. Do not relax recipient checks, confirmations, grant limits or callback fingerprints. Keep credentials out of terminal output and logs. Preserve uncertain outcomes and require reconciliation before repeating an external effect.
 

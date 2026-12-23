@@ -14,6 +14,8 @@ final class ServiceStore {
   private(set) var problem: ServiceProblem?
   private(set) var connected = false
   private(set) var access: Access?
+  /// The account whose keys and people `access` has.
+  private(set) var account = mainAccount
   /// Writes that wait for the owner. The service sends their number at once and their text on request.
   private(set) var requests: [Approval] = []
   /// Why the page could not be loaded. The next successful load removes it.
@@ -29,6 +31,7 @@ final class ServiceStore {
   @ObservationIgnored let photos = Photos()
   @ObservationIgnored var onChange: (() -> Void)?
   @ObservationIgnored var openSignIn: ((SignIn.Purpose) -> Void)?
+  @ObservationIgnored private var chosen = mainAccount
   @ObservationIgnored private var feed: Task<Void, Never>?
   @ObservationIgnored private var wake: (any NSObjectProtocol)?
   @ObservationIgnored let session: URLSession = {
@@ -47,11 +50,11 @@ final class ServiceStore {
   var hasSeveralAccounts: Bool { (overview?.accounts.count ?? 0) > 1 }
   /// This Mac has the command line tool and no service yet.
   var needsSetup: Bool {
-    guard SignIn.isPossible, !LocalService.isInstalled else { return false }
+    guard Tool.place != nil, !LocalService.isInstalled else { return false }
     return problem == .noProfile || (problem == .unreachable && profile?.isLocal == true)
   }
-  /// The account of the service on this Mac can sign in again from here.
-  var signsIn: Bool { managesLocalService && SignIn.isPossible }
+  /// The accounts, the key and the port of the service on this Mac can change from here.
+  var managesAccounts: Bool { managesLocalService && Tool.place != nil }
   var managesLocalService: Bool {
     LocalService.isInstalled && LocalService.owns(profile: profile, serviceHost: overview?.host)
   }
@@ -66,9 +69,9 @@ final class ServiceStore {
   init(settings: UserDefaults = .standard, ownerPasses: @escaping (String) async throws -> Bool = OwnerCheck.pass) {
     self.settings = settings
     self.ownerPasses = ownerPasses
-    photos.read = { [weak self] peer in
+    photos.read = { [weak self] account, peer in
       guard let self else { return nil }
-      return try await self.client().activity.photo(input: .init(peer: peer)).image.flatMap { Data(base64Encoded: $0) }
+      return try await self.client(for: account).activity.photo(input: .init(peer: peer)).image.flatMap { Data(base64Encoded: $0) }
     }
   }
 
@@ -85,6 +88,7 @@ final class ServiceStore {
     overview = nil
     recent = []
     access = nil
+    (chosen, account) = (Self.mainAccount, Self.mainAccount)
     requests = []
     photos.clear()
     connect()
@@ -139,7 +143,7 @@ final class ServiceStore {
     onChange?()
     // Every new request and every decision brings a new record, so this also sees a replaced one.
     // The journal does not record this read. A recorded one would bring the next snapshot, and so on.
-    if overview.waitingApprovals > 0 || !requests.isEmpty { Task { await loadAccess() } }
+    if overview.waitingApprovals > 0 || !requests.isEmpty || (access != nil && account != reachable) { Task { await loadAccess() } }
   }
 
   /// Empties the list in the panel. Nothing is deleted from the journal.
@@ -156,17 +160,35 @@ final class ServiceStore {
     onChange?()
   }
 
-  func client() throws -> StitchClient {
+  func client(for account: String = mainAccount) throws -> StitchClient {
     guard let profile else { throw ServiceProblem.noProfile }
-    return StitchClient(transport: profile.transport(session))
+    return StitchClient(transport: profile.transport(session, account: account == Self.mainAccount ? nil : account))
   }
 
+  // MARK: Accounts
+
+  /// Shows the keys and the people of another account, as soon as it answers.
+  func choose(_ account: String) {
+    chosen = account
+    Task { await loadAccess() }
+  }
+  /// An account that does not answer has no list to show. The main one stands in for it.
+  private var reachable: String {
+    overview?.accounts.contains { $0.account == chosen && $0.state == .ready } == true ? chosen : Self.mainAccount
+  }
+  /// The name of the account that a key belongs to. `nil`: that account is not connected here.
+  func name(of telegramID: String) -> String? { overview?.accounts.first { $0.profile?.id == telegramID }?.account }
+  /// A key without a connected account is still a key, so the main account shows it.
+  func shows(_ telegramID: String, in account: String) -> Bool { (name(of: telegramID) ?? Self.mainAccount) == account }
+
+  /// The service answers with the keys and the requests of every account, and with the people of one.
   func loadAccess() async {
-    let source = profile?.name
+    let (source, account) = (profile?.name, reachable)
     do {
-      let loaded = try await client().activity.access()
-      guard source == profile?.name else { return }
+      let loaded = try await client(for: account).activity.access()
+      guard source == profile?.name, account == reachable else { return }
       access = loaded
+      self.account = account
       requests = loaded.approvals
       notifier.review(requests)
       accessProblem = nil
@@ -180,21 +202,21 @@ final class ServiceStore {
   static let operatorName = "StitchGram app"
 
   /// Throws `CancellationError` when the owner cancels, so nothing changes and no error is shown.
-  private func requireOwner(to reason: String) async throws {
+  func requireOwner(to reason: String) async throws {
     guard !asksOwner else { throw CancellationError() }
     asksOwner = true
     defer { asksOwner = false }
     guard try await ownerPasses(reason) else { throw CancellationError() }
   }
 
-  func peers(_ search: String, kinds: [API.ActivityPeersInputKind]? = nil, lookUp: Bool = false) async throws -> [Peer] {
+  func peers(_ search: String, kinds: [API.ActivityPeersInputKind]? = nil, lookUp: Bool = false, of account: String) async throws -> [Peer] {
     let text = String(search.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
-    return try await client().activity.peers(input: .init(search: text, kinds: kinds, lookUp: lookUp)).peers
+    return try await client(for: account).activity.peers(input: .init(search: text, kinds: kinds, lookUp: lookUp)).peers
   }
   /// Returns the key. The service does not show it again.
-  func issue(_ input: API.GrantsIssueInput) async throws -> String {
+  func issue(_ input: API.GrantsIssueInput, for account: String) async throws -> String {
     try await changeAccess(["BOT_ALREADY_LEASED": "This bot already has an active key. Revoke it first."]) {
-      try await self.client().grants.issue(input: input).token
+      try await self.client(for: account).grants.issue(input: input).token
     }
   }
   func update(_ input: API.GrantsUpdateInput) async throws {
@@ -204,16 +226,17 @@ final class ServiceStore {
     _ = try await changeAccess { try await self.client().grants.revoke(input: .init(id: grant.id, operator: Self.operatorName)) }
   }
   /// Returns the key. The service does not show it again.
-  func issue(_ input: API.KeysIssueInput) async throws -> String {
+  func issue(_ input: API.KeysIssueInput, for account: String) async throws -> String {
     if input.writing == .allow { try await requireOwner(to: "let “\(input.name)” write without asking") }
-    return try await changeAccess(Self.explained) { try await self.client().keys.issue(input: input).token }
+    return try await changeAccess(Self.explained) { try await self.client(for: account).keys.issue(input: input).token }
   }
   func update(_ input: API.KeysUpdateInput) async throws {
     let current = access?.keys.first { $0.id == input.id }
     if input.freesWriting(of: current) {
       try await requireOwner(to: "let “\(input.name ?? current?.name ?? "this key")” write without asking")
     }
-    _ = try await changeAccess(Self.explained) { try await self.client().keys.update(input: input) }
+    let account = current.flatMap { name(of: $0.account) } ?? Self.mainAccount
+    _ = try await changeAccess(Self.explained) { try await self.client(for: account).keys.update(input: input) }
   }
   func revoke(_ key: ChatKey) async throws {
     _ = try await changeAccess { try await self.client().keys.revoke(input: .init(id: key.id)) }
@@ -237,16 +260,16 @@ final class ServiceStore {
     "GRANT_REVOKED": "This key was revoked. Create a new one.", "GRANT_EXPIRED": "This key has already ended. Create a new one.",
   ]
   private static let people: [StitchServerError.Code: String] = ["RECIPIENT_UNKNOWN": "The account does not know this person."]
-  func add(_ person: Peer, note: String) async throws {
+  func add(_ person: Peer, note: String, to account: String) async throws {
     // Direct messages leave in the owner's name.
     try await requireOwner(to: "allow direct messages to \(person.title)")
-    _ = try await changeAccess(Self.people) { try await self.client().recipients.add(input: .init(id: person.id, note: note)) }
+    _ = try await changeAccess(Self.people) { try await self.client(for: account).recipients.add(input: .init(id: person.id, note: note)) }
   }
-  func setNote(_ note: String, for person: Person) async throws {
-    _ = try await changeAccess(Self.people) { try await self.client().recipients.note(input: .init(id: person.id, note: note)) }
+  func setNote(_ note: String, for person: Person, of account: String) async throws {
+    _ = try await changeAccess(Self.people) { try await self.client(for: account).recipients.note(input: .init(id: person.id, note: note)) }
   }
-  func remove(_ person: Person) async throws {
-    _ = try await changeAccess(Self.people) { try await self.client().recipients.remove(input: .init(id: person.id)) }
+  func remove(_ person: Person, from account: String) async throws {
+    _ = try await changeAccess(Self.people) { try await self.client(for: account).recipients.remove(input: .init(id: person.id)) }
   }
   private func changeAccess<Value>(_ reasons: [StitchServerError.Code: String] = [:], _ work: () async throws -> Value) async throws -> Value {
     do {

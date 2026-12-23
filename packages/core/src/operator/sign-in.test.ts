@@ -4,7 +4,7 @@ import { Api, TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 import { fileSession } from "../core/session";
 import { type Conversation, cancelled } from "./conversation";
-import { signIn } from "./sign-in";
+import { type SignInOptions, signIn } from "./sign-in";
 
 type QrLogin = Parameters<TelegramClient["signInUserWithQrCode"]>[1];
 type PhoneLogin = Parameters<TelegramClient["signInUser"]>[1];
@@ -35,7 +35,7 @@ class FixtureClient extends TelegramClient {
 	}
 }
 
-function run(answers: Record<string, string[]>, client = new FixtureClient(), signal = new AbortController().signal) {
+function run(answers: Record<string, string[]>, client = new FixtureClient(), signal = new AbortController().signal, over: Partial<SignInOptions> = {}) {
 	spyOn(client, "getMe").mockResolvedValue(emma);
 	const seen: string[] = [];
 	const person: Conversation = {
@@ -46,7 +46,7 @@ function run(answers: Record<string, string[]>, client = new FixtureClient(), si
 		},
 		show(progress) { seen.push(progress.show === "mistake" ? `mistake ${progress.about}` : progress.show); },
 	};
-	const result = signIn({ session, keys, person, signal, onKeysAccepted: async () => { seen.push("keys kept"); } },
+	const result = signIn({ session, keys, taken: new Map(), person, signal, onKeysAccepted: async () => { seen.push("keys kept"); }, ...over },
 		async ({ authorize }) => {
 			await authorize?.(client);
 			return client;
@@ -68,8 +68,27 @@ test("a phone number asks for the code until it is right", async () => {
 	expect(seen).toEqual(["ask method", "keys kept", "ask code", "mistake code", "keys kept", "ask code", "scanned", "ask password"]);
 });
 
+test("the Telegram user of another account is refused, and the new sign-in ends at Telegram and here", async () => {
+	for (const answers of [true, false]) {
+		const client = new FixtureClient();
+		const asked: unknown[] = [];
+		spyOn(client, "invoke").mockImplementation((async (request: unknown) => {
+			asked.push(request);
+			if (!answers) throw new Error("socket closed");
+		}) as never);
+		let removed = 0;
+		const own = { ...session, remove: async () => { removed++; } };
+		const { result } = run({ password: ["right"] }, client, undefined, { session: own, taken: new Map([["512000100", "main"]]) });
+		await expect(result).rejects.toMatchObject({ code: "ACCOUNT_ALREADY_CONNECTED", message: expect.stringContaining('"main"'), hint: expect.stringContaining(answers ? "another" : "Devices") });
+		expect(asked).toEqual([expect.any(Api.auth.LogOut)]);
+		expect([removed, client.destroyed]).toEqual([1, true]);
+	}
+	const other = run({ password: ["right"] }, new FixtureClient(), undefined, { taken: new Map([["512000999", "main"]]) });
+	expect(await other.result).toMatchObject({ keysRefused: false });
+});
+
 test("refused keys are a normal answer, and another refusal ends the sign-in", async () => {
-	const options = { session, keys, person: { keys: async () => keys, ask: async () => "", show() {} },
+	const options = { session, keys, taken: new Map(), person: { keys: async () => keys, ask: async () => "", show() {} },
 		signal: new AbortController().signal, onKeysAccepted: async () => {} };
 	expect(await signIn(options, async () => { throw refusal("API_ID_INVALID"); })).toEqual({ keysRefused: true });
 	await expect(signIn(options, async () => { throw refusal("FLOOD_WAIT"); })).rejects.toThrow("FLOOD_WAIT");

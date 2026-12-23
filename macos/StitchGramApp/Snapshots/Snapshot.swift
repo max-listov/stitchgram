@@ -47,11 +47,16 @@ enum Snapshot {
       main.reveal(entry?.id)
       guard let frame = window.contentView?.superview else { continue }
       try await save(frame, output.appending(path: "activity-\(name).png"))
-      for section in [Section.access, .service] {
-        main.select(section)
-        try await Task.sleep(for: .milliseconds(500))
-        try await save(frame, output.appending(path: "\(section.rawValue)-\(name).png"))
+      // The whole page, and the smallest window that the user can make.
+      for (size, suffix) in [(NSSize(width: 1160, height: 1240), ""), (NSSize(width: 640, height: 620), "-narrow")] {
+        window.setContentSize(size)
+        for section in [Section.access, .service] {
+          main.select(section)
+          try await Task.sleep(for: .milliseconds(500))
+          try await save(frame, output.appending(path: "\(section.rawValue)\(suffix)-\(name).png"))
+        }
       }
+      window.setContentSize(NSSize(width: 1160, height: 700))
       main.narrow(to: .caller(entry?.caller ?? ""))
       try await Task.sleep(for: .milliseconds(500))
       try await save(frame, output.appending(path: "scope-\(name).png"))
@@ -91,6 +96,16 @@ enum Snapshot {
       ("done", [#"{"show":"signed-in","name":"Emma Miller (@emmamiller_demo)"}"#, #"{"show":"running"}"#]),
       ("failed", [#"{"show":"failed","message":"A service still uses this account.","hint":"Stop it in its terminal, then run this command again."}"#]),
     ]
+    for (file, purpose) in [("name", SignIn.Purpose.add(taken: ["main"])), ("add-qr", .add(taken: ["main"])), ("add-done", .add(taken: ["main"]))] {
+      let signIn = SignIn(purpose, at: nil)
+      signIn.start()
+      if file != "name" { signIn.answer(name: "work") }
+      if file == "add-qr" { signIn.receive(steps[2].1[0]) }
+      if file == "add-done" { steps[7].1.forEach(signIn.receive) }
+      guard let frame = SignInWindow.make(signIn, close: {}, openAccess: {}).contentView?.superview else { continue }
+      try await Task.sleep(for: .milliseconds(100))
+      try await save(frame, output.appending(path: "sign-in-\(file)-\(name).png"))
+    }
     for (file, lines) in steps {
       let signIn = SignIn(.setup)
       lines.forEach(signIn.receive)
@@ -102,19 +117,22 @@ enum Snapshot {
   }
 
   @MainActor private static func sheets(_ store: ServiceStore, _ name: String, _ output: URL) async throws {
-    let bot = try await store.peers("booking", kinds: [.bot]).first
-    let person = try await store.peers("leo", kinds: [.person]).first
+    let bot = try await store.peers("booking", kinds: [.bot], of: "main").first
+    let person = try await store.peers("leo", kinds: [.person], of: "main").first
     guard let grant = store.access?.grants.first(where: { $0.isActive(at: .now) }) else { throw ServiceProblem.unreachable }
     let views: [(String, AnyView)] = [
       ("sheet-grant", AnyView(GrantSheet(store: store, grant: grant))),
-      ("sheet-key-bot", AnyView(NewKeySheet(store: store))),
-      ("sheet-key-limits", AnyView(NewKeySheet(store: store, bot: bot))),
-      ("sheet-key-ready", AnyView(NewKeySheet(store: store, bot: bot, key: "tgt_example_example_example_example_example"))),
-      ("sheet-chat-key", AnyView(ChatKeySheet(store: store, key: store.access?.keys.first))),
-      ("sheet-chat-key-new", AnyView(ChatKeySheet(store: store, chats: store.access?.keys.first?.chats ?? []))),
-      ("sheet-person-find", AnyView(NewPersonSheet(store: store))),
-      ("sheet-note", AnyView(store.access?.recipients.first.map { NoteSheet(store: store, person: $0) })),
-      ("sheet-person", AnyView(NewPersonSheet(store: store, person: person))),
+      ("sheet-key-bot", AnyView(NewKeySheet(store: store, account: "main"))),
+      ("sheet-key-limits", AnyView(NewKeySheet(store: store, account: "main", bot: bot))),
+      ("sheet-key-ready", AnyView(NewKeySheet(store: store, account: "main", bot: bot, key: "tgt_example_example_example_example_example"))),
+      ("sheet-chat-key", AnyView(ChatKeySheet(store: store, account: "main", key: store.access?.keys.first))),
+      ("sheet-chat-key-new", AnyView(ChatKeySheet(store: store, account: "main", chats: store.access?.keys.first?.chats ?? []))),
+      ("sheet-person-find", AnyView(NewPersonSheet(store: store, account: "main"))),
+      ("sheet-note", AnyView(store.access?.recipients.first.map { NoteSheet(store: store, person: $0, account: "main") })),
+      ("sheet-person", AnyView(NewPersonSheet(store: store, account: "main", person: person))),
+      ("sheet-connection", AnyView(ConnectionSheet(store: store, name: "server", address: "http://192.0.2.4:3033"))),
+      ("sheet-port", AnyView(PortSheet(store: store) { _, _ in })),
+      ("sheet-uninstall", AnyView(UninstallSheet(store: store))),
     ]
     for (file, view) in views {
       let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))

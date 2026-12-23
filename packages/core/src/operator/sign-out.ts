@@ -22,14 +22,17 @@ export async function signOut(installation: Installation, names: readonly string
 	const { root, sessions, manager, signal } = installation;
 	const keys = savedKeys(root);
 	const signedIn = await signedInAccounts(root, sessions);
-	const missing = names.find((name) => !signedIn.includes(name));
+	const listed = readAccounts(root);
+	// An additional account whose session is gone has nothing to end, but it is still on the list.
+	const missing = names.find((name) => !signedIn.includes(name) && (name === MAIN_ACCOUNT || !listed.some((known) => known.name === name)));
 	if (missing !== undefined || !keys)
 		throw new AppError("NOT_SIGNED_IN", { message: `The account "${missing ?? MAIN_ACCOUNT}" is not signed in here.`, status: 404 });
-	const chosen = readAccounts(root).filter(({ name }) => names.includes(name)).reverse();
+	const chosen = listed.filter(({ name }) => names.includes(name)).reverse();
 	const accounts: SignOutResult["accounts"] = [];
 	const installed = await whileStopped(installation, async () => {
 		for (const files of chosen) {
-			accounts.push({ account: files.name, result: await endSession({ session: sessions(files.name), keys, signal }) });
+			const result = signedIn.includes(files.name) ? await endSession({ session: sessions(files.name), keys, signal }) : "already-ended";
+			accounts.push({ account: files.name, result });
 			if (files.name !== MAIN_ACCOUNT) forgetAccount(root, files);
 		}
 	});

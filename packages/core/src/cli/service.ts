@@ -7,17 +7,20 @@ import { AppError } from "stitchkit/contract";
 import { runNativeCommand } from "stitchkit/process";
 import { z } from "zod";
 import { commandPrefix, standalone, stateRoot } from "../core/paths";
+import { stitchGramVersion } from "../core/version";
 import { accountSessions } from "../core/session";
 import { findServiceManager, serviceManager } from "../host/manager";
-import { waitForHttpReady } from "../host/service";
+import { connectedUsers, waitForHttpReady } from "../host/service";
 import { appStatus, bundledApp, hasBundledApp, installApp, uninstallApp } from "../macos/app/install";
 import { serviceLogPath } from "../macos/service-log";
 import { appConversation, type Conversation, cancelled } from "../operator/conversation";
 import { untilEnded } from "../operator/converse";
+import { changePort } from "../operator/port";
 import { type Installation, login, setup } from "../operator/setup";
 import { rotateKey, signOut } from "../operator/sign-out";
 import { line, terminalConversation, title } from "../operator/terminal";
 import { uninstall } from "../operator/uninstall";
+import { installLatest, latestVersion, update } from "../operator/update";
 
 const sessions = accountSessions(stateRoot);
 
@@ -27,6 +30,7 @@ function installation(person: Conversation, signal: AbortSignal): Installation {
 		root: stateRoot, sessions, person, signal, manager: findServiceManager(),
 		signIn: async (options) => (await import("../operator/sign-in")).signIn(options),
 		ready: (port, timeoutMs) => waitForHttpReady(port, timeoutMs).then(() => true, () => false),
+		users: connectedUsers,
 	};
 }
 
@@ -142,6 +146,27 @@ export const serviceCommands = [
 		input: z.strictObject({ confirm }),
 		output: z.object({ profile: z.literal("local"), otherProfiles: z.array(z.string()).describe("Profiles here that still have the previous key.") }),
 		handler: () => explained(async () => ({ profile: "local" as const, ...(await rotateKey(silent())) })),
+	}),
+	defineCliCommand({
+		name: "change_port",
+		description: "Move the service to another port of this computer. If it does not start there, the previous port comes back.",
+		input: z.strictObject({ port: z.number().int().min(1024).max(65535), confirm }),
+		output: z.object({
+			port: z.number(), previousPort: z.number(),
+			otherProfiles: z.array(z.string()).describe("Profiles here that still have the previous port. Programs outside need the new address too."),
+		}),
+		handler: ({ input }) => explained(() => changePort(silent(), input.port)),
+	}),
+	defineCliCommand({
+		name: "update",
+		description: "Install the newest release: the program, its service and the app. The signature is checked first.",
+		input: z.strictObject({ check: z.boolean().default(false).describe("Only say whether there is a newer version.") }),
+		output: z.object({ action: z.enum(["current", "available", "updated"]), version: z.string(), latest: z.string() }),
+		handler({ input }) {
+			if (!standalone)
+				throw new AppError("CHECKOUT", { message: "This is a checkout. Update it with Git, then run: bun install && bun run service:restart", status: 400 });
+			return explained(() => update({ version: stitchGramVersion, latest: latestVersion, install: installLatest }, input.check));
+		},
 	}),
 	defineCliCommand({
 		name: "serve",

@@ -6,16 +6,12 @@ import Observation
 @MainActor @Observable
 final class SignIn {
   enum Purpose: Equatable {
-    case setup, again(account: String)
-    var arguments: [String] {
-      switch self {
-      case .setup: ["setup", "--screen", "app"]
-      case .again(let account): ["login", "--name", account, "--screen", "app"]
-      }
-    }
+    case setup, again(account: String), add(taken: [String])
   }
   enum Step: Equatable {
     case working(String)
+    /// The service's own name for a new account. Only the app asks for it.
+    case name
     case keys, qr(String), phone, code(inApp: Bool), password(hint: String?)
     case done(name: String?), failed(message: String, hint: String?)
   }
@@ -25,48 +21,49 @@ final class SignIn {
   /// The question is answered and the next one has not come yet.
   private(set) var waiting = false
   let purpose: Purpose
-  @ObservationIgnored private let program: URL
+  /// The account that signs in.
+  private(set) var account: String?
+  @ObservationIgnored private let place: Tool.Place?
   private(set) var usesPhone = false
   @ObservationIgnored private var name: String?
   @ObservationIgnored private var signedIn = false
   @ObservationIgnored private var process: Process?
   @ObservationIgnored private var input: FileHandle?
 
-  init(_ purpose: Purpose, program: URL = SignIn.program) {
+  init(_ purpose: Purpose, at place: Tool.Place? = Tool.place) {
     self.purpose = purpose
-    self.program = program
+    self.place = place
+    if case .again(let account) = purpose { self.account = account }
   }
 
-  // MARK: The command line tool
-
-  static let program: URL = {
-    if let path = ProcessInfo.processInfo.environment["STITCHGRAM_PROGRAM"] { return URL(filePath: path) }
-    return FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/bin/stitchgram")
-  }()
-
-  /// A service that runs from a checkout has its own configuration. Only its folder can sign it in.
-  static var isPossible: Bool {
-    guard FileManager.default.isExecutableFile(atPath: program.path) else { return false }
-    return !LocalService.isInstalled || LocalService.program == program.path
+  var isNew: Bool { if case .add = purpose { true } else { false } }
+  private var arguments: [String] {
+    (account.map { ["login", "--name", $0] } ?? ["setup"]) + ["--screen", "app"]
   }
 
   func start() {
     stop()
-    step = .working("Connecting…")
     mistake = nil
     waiting = false
     signedIn = false
-    let process = Process()
+    if isNew, account == nil {
+      step = .name
+      return
+    }
+    step = .working("Connecting…")
+    guard let place else {
+      step = .failed(message: "The StitchGram program is not on this Mac.", hint: "Install StitchGram again.")
+      return
+    }
+    let process = Tool.process(place, arguments)
     let (input, output) = (Pipe(), Pipe())
-    process.executableURL = program
-    process.arguments = purpose.arguments
     process.standardInput = input
     process.standardOutput = output
     process.standardError = FileHandle.nullDevice
     // A tool that has already ended must not end the app when it writes an answer.
     _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
     do { try process.run() } catch {
-      step = .failed(message: "The StitchGram command line tool did not start.", hint: error.localizedDescription)
+      step = .failed(message: "The StitchGram program did not start.", hint: error.localizedDescription)
       return
     }
     self.process = process
@@ -109,7 +106,7 @@ final class SignIn {
       case "phone": step = .phone
       case "code": step = .code(inApp: line.inApp == true)
       case "password": step = .password(hint: line.hint)
-      default: step = .failed(message: "The app and the command line tool have different versions.", hint: "Run “stitchgram setup” in Terminal.")
+      default: step = .failed(message: "The app and the StitchGram program have different versions.", hint: "Install the newest version of StitchGram.")
       }
       return
     }
@@ -145,12 +142,21 @@ final class SignIn {
     switch step {
     case .done, .failed: break
     case _ where signedIn && source.terminationStatus == 0: step = .done(name: name)
-    default: step = .failed(message: "The sign-in ended before it was complete.", hint: "Run “stitchgram setup” in Terminal to see the reason.")
+    default: step = .failed(message: "The sign-in ended before it was complete.", hint: "Nothing has changed. Try again.")
     }
   }
 
   // MARK: What the person says
 
+  func answer(name: String) {
+    guard case .add(let taken) = purpose, ServiceAccount.isName(name) else { return }
+    if taken.contains(name) {
+      mistake = "“\(name)” is already here."
+    } else {
+      account = name
+      start()
+    }
+  }
   func answer(keys id: String, hash: String) { send(["apiId": id, "apiHash": hash]) }
   func answer(_ text: String) { send(text) }
 

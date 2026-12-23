@@ -1,4 +1,5 @@
-import type { TelegramClient } from "teleproto";
+import { AppError } from "stitchkit/contract";
+import { Api, type TelegramClient } from "teleproto";
 import type { SessionStore } from "../core/session";
 import { createTelegramClient } from "../telegram/client";
 import { type ApiKeys, type Conversation, cancelled, type Mistake } from "./conversation";
@@ -16,6 +17,8 @@ const codeOf = (error: unknown) =>
 export interface SignInOptions {
 	session: SessionStore;
 	keys: ApiKeys;
+	/** The Telegram users of the other accounts here, with the name of each account. */
+	taken: ReadonlyMap<string, string>;
 	person: Conversation;
 	/** Telegram accepted the keys, so they are worth keeping even when the person stops here. */
 	onKeysAccepted: () => Promise<void>;
@@ -38,11 +41,25 @@ export async function signIn(options: SignInOptions, connect = createTelegramCli
 		throw error;
 	}
 	try {
-		const { firstName, lastName, username } = await client.getMe();
+		const { id, firstName, lastName, username } = await client.getMe();
+		const other = options.taken.get(String(id));
+		if (other !== undefined) await refuseSecond(client, session, other);
 		return { keysRefused: false, name: `${[firstName, lastName].filter(Boolean).join(" ")}${username ? ` (@${username})` : ""}` };
 	} finally {
 		await client.destroy();
 	}
+}
+
+/** One Telegram user has one account here. The sign-in that has just happened ends, so no unused session stays. */
+async function refuseSecond(client: TelegramClient, session: SessionStore, other: string): Promise<never> {
+	const ended = await client.invoke(new Api.auth.LogOut()).then(() => true, () => false);
+	await session.remove();
+	throw new AppError("ACCOUNT_ALREADY_CONNECTED", {
+		message: `This Telegram account is already connected here as "${other}".`, status: 409,
+		hint: ended
+			? "Sign in with another Telegram account."
+			: "Telegram did not confirm the end of this sign-in. End it on the phone: Telegram → Settings → Devices.",
+	});
 }
 
 async function askTelegram(client: TelegramClient, { keys, person: screen, onKeysAccepted, signal }: SignInOptions) {

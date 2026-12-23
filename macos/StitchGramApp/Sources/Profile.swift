@@ -1,7 +1,7 @@
 import Foundation
 import SystemConfiguration
 
-/// A connection saved by the StitchGram CLI. The app reads these files and never changes them.
+/// A saved connection. The app reads these files, and the StitchGram program writes them.
 struct Profile: Equatable, Identifiable, Sendable {
   let name: String
   let url: URL
@@ -68,9 +68,9 @@ enum ServiceProblem: Error, Equatable {
   }
   var advice: String {
     switch self {
-    case .noProfile: "Start the StitchGram service on this computer, or add a connection with “stitchgram configure”."
+    case .noProfile: "Start the StitchGram service on this computer, or add a connection in Service."
     case .unreachable: "Nothing answers at the saved address. The app connects as soon as the service is back."
-    case .denied: "The saved key no longer opens this service. Update the connection with “stitchgram configure”."
+    case .denied: "The saved key no longer opens this service. Replace the key of the connection in Service."
     case .outdated: "Update the service and the app to the same version."
     case .other(let text): text
     }
@@ -94,13 +94,14 @@ extension Profile {
       .addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
   }()
 
-  /// Carries both the calls and the live feed.
-  func transport(_ session: URLSession) -> StitchURLSessionTransport {
+  /// Carries both the calls and the live feed. A call without an account goes to the main one.
+  func transport(_ session: URLSession, account: String? = nil) -> StitchURLSessionTransport {
     let token = token
     return StitchURLSessionTransport(baseURL: url, session: session, authorize: { request in
       var request = request
       request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
       request.setValue(Self.origin, forHTTPHeaderField: "X-StitchGram-Client")
+      if let account { request.setValue(account, forHTTPHeaderField: "X-StitchGram-Account") }
       return request
     })
   }

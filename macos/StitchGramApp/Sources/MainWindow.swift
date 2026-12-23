@@ -82,7 +82,11 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearchF
     sidebar.minimumThickness = 170
     sidebar.maximumThickness = 260
     let content = ContentController(
-      store: store, history: history, onSelect: { [weak self] in self?.showDetails() }, showActivity: { [weak self] in self?.show($0) })
+      store: store, history: history, onSelect: { [weak self] in self?.showDetails() }, showActivity: { [weak self] in self?.show($0) },
+      showAccess: { [weak self] in
+        self?.store.choose($0)
+        self?.select(.access)
+      })
     let main = NSSplitViewItem(viewController: content)
     main.minimumThickness = 420
     let inspector = NSSplitViewItem(inspectorWithViewController: ContentController.hosted(Inspector(
@@ -271,9 +275,12 @@ final class ContentController: NSViewController {
   private let history: History
   private let onSelect: () -> Void
   private let showActivity: (JournalScope) -> Void
+  private let showAccess: (String) -> Void
   private var current: NSViewController?
 
-  init(store: ServiceStore, history: History, onSelect: @escaping () -> Void, showActivity: @escaping (JournalScope) -> Void) {
+  init(store: ServiceStore, history: History, onSelect: @escaping () -> Void, showActivity: @escaping (JournalScope) -> Void,
+       showAccess: @escaping (String) -> Void) {
+    self.showAccess = showAccess
     self.onSelect = onSelect
     self.showActivity = showActivity
     self.store = store
@@ -287,7 +294,7 @@ final class ContentController: NSViewController {
     let next: NSViewController = switch section {
     case .activity: activity
     case .access: Self.hosted(AccessView(store: store, showActivity: showActivity))
-    case .service: Self.hosted(ServiceView(store: store))
+    case .service: Self.hosted(ServiceView(store: store, openAccess: showAccess))
     }
     guard next !== current else { return }
     current?.view.removeFromSuperview()
@@ -327,7 +334,7 @@ struct SidebarView: View {
         }
         HStack(spacing: 9) {
           if let account = store.overview?.account {
-            Avatar(photos: store.photos, peer: account.id, name: account.name, size: 30)
+            Avatar(photos: store.photos.of(ServiceStore.mainAccount), peer: account.id, name: account.name, size: 30)
           }
           VStack(alignment: .leading, spacing: 2) {
             if let account = store.overview?.account { Text(account.name).font(.callout.weight(.medium)).lineLimit(1) }

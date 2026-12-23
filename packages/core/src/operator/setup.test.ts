@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { readAccounts } from "../accounts/config";
 import { accountSessions } from "../core/session";
 import type { ServiceManager } from "../host/manager";
 import { appConversation, cancelled, type Conversation, type Progress } from "./conversation";
@@ -33,7 +34,7 @@ function installation(over: Partial<Installation> & { shown?: Progress[]; calls?
 	return {
 		root, sessions: accountSessions(root, "linux"), person: person(over.shown ?? []), manager: manager({ running: over.running ?? false }, over.calls ?? []),
 		signIn: async ({ onKeysAccepted }) => { await onKeysAccepted(); return { keysRefused: false, name: "Emma" }; },
-		ready: async () => true, signal: new AbortController().signal, ...over,
+		ready: async () => true, users: async () => new Map(), signal: new AbortController().signal, ...over,
 	};
 }
 
@@ -103,6 +104,55 @@ test("the service starts again when the person leaves the sign-in", async () => 
 	const calls: string[] = [];
 	await expect(login(installation({ calls, running: true, signIn: async () => { throw cancelled(); } }))).rejects.toMatchObject({ code: "CANCELLED" });
 	expect(calls).toEqual(["stop", "install"]);
+});
+
+const configured = (port = 1) => writeFileSync(join(root, ".env"), `TG_API_ID=1\nTG_API_HASH=a\nAPI_PORT=${port}\n`);
+const listed = () => readAccounts(root).map(({ name }) => name);
+
+test("a new account signs in while the service works, and only then the service starts again", async () => {
+	configured();
+	const calls: string[] = [];
+	const seen: SignInOptions[] = [];
+	await login(installation({
+		calls, running: true, users: async () => new Map([["42", "main"]]),
+		signIn: async (options) => { calls.push("signed in"); seen.push(options); return { keysRefused: false, name: "Emma" }; },
+	}), "work");
+	expect(calls).toEqual(["signed in", "stop", "install"]);
+	expect(seen[0]?.taken).toEqual(new Map([["42", "main"]]));
+	expect(listed()).toEqual(["main", "work"]);
+});
+
+test("a cancelled sign-in of a new account leaves the service and the list alone", async () => {
+	configured();
+	const calls: string[] = [];
+	await expect(login(installation({ calls, running: true, signIn: async () => { throw cancelled(); } }), "work")).rejects.toMatchObject({ code: "CANCELLED" });
+	expect(calls).toEqual([]);
+	expect(listed()).toEqual(["main"]);
+});
+
+test("a listed account signs in only while the service is stopped, and its own user is not a second one", async () => {
+	configured();
+	writeFileSync(join(root, "accounts.json"), JSON.stringify({ accounts: [{ name: "work" }] }));
+	const calls: string[] = [];
+	const seen: SignInOptions[] = [];
+	await login(installation({
+		calls, running: true, users: async () => new Map([["42", "main"], ["43", "work"]]),
+		signIn: async (options) => { calls.push("signed in"); seen.push(options); return { keysRefused: false, name: "Emma" }; },
+	}), "work");
+	expect(calls).toEqual(["stop", "signed in", "install"]);
+	expect(seen[0]?.taken).toEqual(new Map([["42", "main"]]));
+});
+
+test("a service that nobody here can restart is refused before the first question", async () => {
+	const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+	try {
+		configured(server.port);
+		const asked = () => Promise.reject(new Error("asked"));
+		for (const name of ["work", "main"])
+			await expect(login(installation({ signIn: asked }), name)).rejects.toMatchObject({ code: "SERVICE_RUNNING" });
+	} finally {
+		await server.stop(true);
+	}
 });
 
 test("without a service manager the person learns how to start it", async () => {

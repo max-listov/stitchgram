@@ -2,34 +2,37 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// Profile photos of the peers on screen. The service reads them from Telegram.
+/// Profile photos of the peers on screen. The service reads them from Telegram. Each account sees its own.
 @MainActor @Observable
 final class Photos {
-  private(set) var images: [String: NSImage] = [:]
-  @ObservationIgnored private var checked: [String: Date] = [:]
+  struct Key: Hashable { let account, peer: String }
+  private(set) var images: [Key: NSImage] = [:]
+  @ObservationIgnored private var checked: [Key: Date] = [:]
   @ObservationIgnored private var generation = 0
-  @ObservationIgnored var read: @MainActor (String) async throws -> Data? = { _ in nil }
+  @ObservationIgnored var read: @MainActor (_ account: String, _ peer: String) async throws -> Data? = { _, _ in nil }
   private static let fresh: TimeInterval = 6 * 3600
   private static let retry: TimeInterval = 60
 
   /// Asks once per peer. The old photo stays visible while a new one loads.
-  func want(_ peer: String, now: Date = .now) {
-    guard checked[peer].map({ now >= $0 }) != false else { return }
-    checked[peer] = now + Self.fresh
+  func want(_ key: Key, now: Date = .now) {
+    guard checked[key].map({ now >= $0 }) != false else { return }
+    checked[key] = now + Self.fresh
     let generation = generation
     Task {
       do {
-        let data = try await read(peer)
+        let data = try await read(key.account, key.peer)
         guard generation == self.generation else { return }
-        if let image = data.flatMap(NSImage.init(data:)) { images[peer] = image }
-        else if images[peer] != nil { images[peer] = nil }
+        if let image = data.flatMap(NSImage.init(data:)) { images[key] = image }
+        else if images[key] != nil { images[key] = nil }
         // The service answers the same way for "no photo" and "not available now".
-        if data == nil { checked[peer] = now + Self.retry * 10 }
+        if data == nil { checked[key] = now + Self.retry * 10 }
       } catch {
-        if generation == self.generation { checked[peer] = now + Self.retry }
+        if generation == self.generation { checked[key] = now + Self.retry }
       }
     }
   }
+
+  func of(_ account: String?) -> Album { Album(photos: self, account: account ?? ServiceStore.mainAccount) }
 
   /// Another connection can use another account.
   func clear() {
@@ -37,6 +40,15 @@ final class Photos {
     images = [:]
     checked = [:]
   }
+}
+
+/// The photos that one account sees.
+@MainActor
+struct Album {
+  let photos: Photos
+  let account: String
+  func image(_ peer: String) -> NSImage? { photos.images[.init(account: account, peer: peer)] }
+  func want(_ peer: String) { photos.want(.init(account: account, peer: peer)) }
 }
 
 /// The letter and colour for a peer without a photo.
@@ -82,14 +94,14 @@ extension NSImage {
 }
 
 struct Avatar: View {
-  let photos: Photos
+  let photos: Album
   let peer: String
   let name: String
   let size: CGFloat
 
   var body: some View {
     Group {
-      if let image = photos.images[peer] {
+      if let image = photos.image(peer) {
         Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
       } else {
         Image(nsImage: Monogram(peer: peer, name: name).image(size))
@@ -98,7 +110,7 @@ struct Avatar: View {
     .frame(width: size, height: size).clipShape(.circle)
     // A dark photo keeps its edge on a dark background.
     .overlay(Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.5))
-    .task(id: peer) { photos.want(peer) }
+    .task(id: Photos.Key(account: photos.account, peer: peer)) { photos.want(peer) }
     .accessibilityHidden(true)
   }
 }
@@ -111,7 +123,7 @@ struct EntryAvatar: View {
 
   var body: some View {
     if let peer = entry.pictured {
-      Avatar(photos: photos, peer: peer, name: entry.place ?? peer, size: size)
+      Avatar(photos: photos.of(entry.account), peer: peer, name: entry.place ?? peer, size: size)
         .overlay(alignment: .bottomTrailing) {
           let tint: Color = entry.isProblem ? entry.statusColor
             : entry.changes ? Color(nsColor: AppIdentity.blue) : Color(nsColor: .systemGray)

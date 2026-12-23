@@ -35,12 +35,13 @@ struct AccessView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .sheet(item: $sheet) { sheet in
       switch sheet {
-      case .newKey: NewKeySheet(store: store)
-      case .newPerson: NewPersonSheet(store: store)
-      case .note(let person): NoteSheet(store: store, person: person)
+      // An open sheet keeps its account, whatever happens to the page behind it.
+      case .newKey: NewKeySheet(store: store, account: store.account)
+      case .newPerson: NewPersonSheet(store: store, account: store.account)
+      case .note(let person): NoteSheet(store: store, person: person, account: store.account)
       case .grant(let grant): GrantSheet(store: store, grant: grant)
-      case .newChatKey: ChatKeySheet(store: store)
-      case .chatKey(let key): ChatKeySheet(store: store, key: key)
+      case .newChatKey: ChatKeySheet(store: store, account: store.account)
+      case .chatKey(let key): ChatKeySheet(store: store, account: store.name(of: key.account) ?? ServiceStore.mainAccount, key: key)
       }
     }
     .confirmationDialog("Revoke access to \(revoking?.botName ?? "")?", isPresented: present($revoking), presenting: revoking) { grant in
@@ -54,7 +55,7 @@ struct AccessView: View {
       Text("Its holder loses access at once. Writes that wait for you are dropped.")
     }
     .confirmationDialog("Stop direct messages to \(removing?.name ?? "")?", isPresented: present($removing), presenting: removing) { person in
-      Button("Stop Messages", role: .destructive) { Task { await store.report { try await store.remove(person) } } }
+      Button("Stop Messages", role: .destructive) { Task { await store.report { try await store.remove(person, from: store.account) } } }
     } message: { _ in
       Text("The service refuses the next direct message to this person. The chat stays in Telegram.")
     }
@@ -65,9 +66,12 @@ struct AccessView: View {
   }
 
   private func form(_ access: Access, now: Date) -> some View {
-    let active = access.grants.filter { $0.isActive(at: now) }.sorted { ($0.lastUsedAt ?? 0) > ($1.lastUsedAt ?? 0) }
-    let past = access.grants.filter { !$0.isActive(at: now) }
-    let pastKeys = access.keys.filter { !$0.isActive(at: now) }
+    let grants = access.grants.filter { store.shows($0.account, in: store.account) }
+    let keys = access.keys.filter { store.shows($0.account, in: store.account) }
+    let active = grants.filter { $0.isActive(at: now) }.sorted { ($0.lastUsedAt ?? 0) > ($1.lastUsedAt ?? 0) }
+    let past = grants.filter { !$0.isActive(at: now) }
+    let pastKeys = keys.filter { !$0.isActive(at: now) }
+    let photos = store.photos.of(store.account)
     return Form {
       if let problem = store.accessProblem { Label(problem.advice, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
       if let problem = store.changeProblem {
@@ -79,14 +83,17 @@ struct AccessView: View {
       }
       if !store.requests.isEmpty {
         SwiftUI.Section("Waiting for you") {
-          ForEach(store.requests, id: \.id) { RequestRow(store: store, request: $0, now: now) }
+          ForEach(store.requests, id: \.id) { request in
+            RequestRow(store: store, request: request, account: access.keys.first { $0.id == request.key.id }.flatMap { store.name(of: $0.account) }, now: now)
+          }
         }
       }
-      chatKeys(access.keys.filter { $0.isActive(at: now) }, now: now)
+      accounts
+      chatKeys(keys.filter { $0.isActive(at: now) }, now: now)
       SwiftUI.Section {
         if active.isEmpty { Text("No active keys").foregroundStyle(.secondary) }
         ForEach(active, id: \.id) { grant in
-          GrantRow(grant: grant, now: now, photos: store.photos) {
+          GrantRow(grant: grant, now: now, photos: photos, stray: store.name(of: grant.account) == nil) {
             Button("Configure…") { sheet = .grant(grant) }
             RowMenu {
               ChatItems(store: store, chat: grant.botUsername ?? grant.peer, name: grant.botName, showActivity: showActivity)
@@ -106,10 +113,10 @@ struct AccessView: View {
         SwiftUI.Section {
           DisclosureGroup("\(past.count + pastKeys.count) past keys") {
             ForEach(pastKeys, id: \.id) { key in
-              ChatKeyRow(key: key, now: now, photos: store.photos) { Button("Details…") { sheet = .chatKey(key) } }
+              ChatKeyRow(key: key, now: now, photos: photos, stray: store.name(of: key.account) == nil) { Button("Details…") { sheet = .chatKey(key) } }
             }
             ForEach(past, id: \.id) { grant in
-              GrantRow(grant: grant, now: now, photos: store.photos) { Button("Details…") { sheet = .grant(grant) } }
+              GrantRow(grant: grant, now: now, photos: photos, stray: store.name(of: grant.account) == nil) { Button("Details…") { sheet = .grant(grant) } }
             }
           }
         }
@@ -118,11 +125,24 @@ struct AccessView: View {
     .formStyle(.grouped)
   }
 
+  /// The keys and the people below belong to one account.
+  @ViewBuilder private var accounts: some View {
+    if store.hasSeveralAccounts, let accounts = store.overview?.accounts {
+      SwiftUI.Section {
+        Picker("Account", selection: Binding(get: { store.account }, set: { store.choose($0) })) {
+          ForEach(accounts.filter { $0.state == .ready }, id: \.account) { account in
+            Text(account.profile.map { "\($0.name) · \(account.account)" } ?? account.account).tag(account.account)
+          }
+        }
+      }
+    }
+  }
+
   private func chatKeys(_ keys: [ChatKey], now: Date) -> some View {
     SwiftUI.Section {
       if keys.isEmpty { Text("No active keys").foregroundStyle(.secondary) }
       ForEach(keys, id: \.id) { key in
-        ChatKeyRow(key: key, now: now, photos: store.photos) {
+        ChatKeyRow(key: key, now: now, photos: store.photos.of(store.account), stray: store.name(of: key.account) == nil) {
           Button("Configure…") { sheet = .chatKey(key) }
           RowMenu {
             Button("Show Activity") { showActivity(.caller(key.name)) }
@@ -147,7 +167,7 @@ struct AccessView: View {
       }
       ForEach(access.recipients, id: \.id) { person in
         HStack(spacing: 12) {
-          Avatar(photos: store.photos, peer: person.id, name: person.name, size: 28)
+          Avatar(photos: store.photos.of(store.account), peer: person.id, name: person.name, size: 28)
           VStack(alignment: .leading, spacing: 2) {
             Text(person.name).lineLimit(1).help(person.name)
             if !person.facts.isEmpty {
@@ -242,7 +262,7 @@ private struct ChatItems: View {
   let showActivity: (JournalScope) -> Void
   var body: some View {
     Button("Show Activity") { showActivity(.chat(chat, name)) }
-    if TelegramLink.opens(chat) { Button("Open in Telegram") { store.openChat(chat) } }
+    if TelegramLink.opens(chat) { Button("Open in Telegram") { store.openChat(chat, account: store.account) } }
   }
 }
 
@@ -250,7 +270,9 @@ private struct ChatItems: View {
 private struct GrantRow<Actions: View>: View {
   let grant: Grant
   let now: Date
-  let photos: Photos
+  let photos: Album
+  /// Its account is not connected here.
+  let stray: Bool
   @ViewBuilder let actions: () -> Actions
 
   var body: some View {
@@ -275,6 +297,10 @@ private struct GrantRow<Actions: View>: View {
 
   private func facts(project: Bool) -> some View {
     HStack(spacing: 4) {
+      if stray {
+        Text("account not connected").foregroundStyle(.orange)
+        Text("·")
+      }
       if project {
         Text(grant.shortProject)
         Text("·")

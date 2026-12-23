@@ -106,6 +106,10 @@ const activityCaller = z.object({
 	calls: count,
 	changes: count,
 });
+/** Why a session cannot be used as it is. Only the owner can repair it, so the service does not try again. */
+export const sessionProblem = z.enum(["SESSION_MISSING", "SESSION_NOT_PRIVATE", "SESSION_LOCKED", "SESSION_SIGNED_OUT", "SESSION_DUPLICATE"]);
+export type SessionProblem = z.infer<typeof sessionProblem>;
+
 export const activityOverview = z.object({
 	version: z.string(),
 	platform: z.string(),
@@ -122,6 +126,8 @@ export const activityOverview = z.object({
 	accounts: z.array(z.object({
 		account: accountName,
 		state: z.enum(["connecting", "ready", "failed"]),
+		/** Set when only the owner can repair a failed account. Without it the service tries again by itself. */
+		problem: sessionProblem.nullable(),
 		/** Telegram's data about the account. Null until it has connected once. */
 		profile: z.object({ id: z.string(), name: z.string(), username: z.string().nullable() }).nullable(),
 		connection: telegramConnection.nullable(),

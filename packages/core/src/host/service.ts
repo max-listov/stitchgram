@@ -28,6 +28,9 @@ export function serviceProgram(): ServiceProgram {
 	return { command: [process.execPath, "serve"], workingDirectory: stateRoot, environment: { STITCHGRAM_BUILD: build } };
 }
 
+/** What a person or the app starts to run a command of this installation. */
+export const programPath = () => (standalone ? process.execPath : join(repositoryRoot, "packages", "core", "src", "cli", "index.ts"));
+
 /** One service owns the account. Another installation keeps its own configuration, so this one must not replace it. */
 export function requireSameInstallation(found: string | null, expected: string): void {
 	if (found === null || found === expected) return;
@@ -101,6 +104,24 @@ export async function answeringService(port: number): Promise<{ running: boolean
 	} catch {
 		// No listener, or a program that is not StitchGram.
 		return { running: false, version: null };
+	}
+}
+
+const overview = z.object({ accounts: z.array(z.object({ account: z.string(), profile: z.object({ id: z.string() }).nullable() })) });
+
+/** The Telegram user of each account that the running service has connected. Empty when none answers. */
+export async function connectedUsers(port: number): Promise<Map<string, string>> {
+	const token = localToken();
+	try {
+		const response = await fetch(`http://127.0.0.1:${port}/activity/overview`, {
+			method: "POST", body: "{}", signal: AbortSignal.timeout(5_000),
+			headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+		});
+		const { data } = overview.safeParse(await response.json());
+		return new Map(data?.accounts.flatMap(({ account, profile }) => (profile ? [[profile.id, account] as const] : [])));
+	} catch {
+		// Without the service nobody knows the users. The start then refuses the second account of one user.
+		return new Map();
 	}
 }
 

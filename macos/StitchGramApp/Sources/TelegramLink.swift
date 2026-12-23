@@ -26,11 +26,11 @@ extension ServiceStore {
   /// `account` is the service's name for the account whose chat it is.
   func openChat(_ target: String, account name: String? = nil) {
     Task {
-      let account = overview?.accounts.first { $0.account == name ?? Entry.mainAccount }?.profile
+      let account = overview?.accounts.first { $0.account == name ?? Self.mainAccount }?.profile
       let id = target == "me" ? account?.id ?? target : target
       var username = id == account?.id ? account?.username : nil
       if username == nil, TelegramLink.username(id) == nil {
-        username = try? await peers(id).first { $0.id == id }?.username
+        username = try? await peers(id, of: name ?? Self.mainAccount).first { $0.id == id }?.username
       }
       guard let link = TelegramLink.url(id, username: username) else { return NSSound.beep() }
       if NSWorkspace.shared.urlForApplication(toOpen: link) != nil {

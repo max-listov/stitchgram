@@ -10,6 +10,7 @@ import {
 	verifySignedBundle,
 } from "stitchkit/service-host/macos";
 import { repositoryRoot } from "../core/paths";
+import { stitchGramVersion } from "../core/version";
 import { serverEntry } from "../host/service";
 
 export const STITCHGRAM_APP = {
@@ -17,7 +18,7 @@ export const STITCHGRAM_APP = {
 	bundleId: "com.stitchgram.service",
 	label: "com.stitchgram.service",
 	executable: "stitchgram-launcher",
-	version: "0.5.0",
+	version: stitchGramVersion,
 	iconBackground: "#EBF5FF",
 } as const;
 

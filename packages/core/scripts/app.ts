@@ -14,7 +14,7 @@ async function withFixture(options: { live?: boolean; anyApp?: boolean; accounts
 	const token = crypto.randomUUID();
 	const port = 3990;
 	const service = Bun.spawn([process.execPath, join(import.meta.dir, "fixture-service.ts")], {
-		env: { ...process.env, FIXTURE_PORT: String(port), FIXTURE_TOKEN: token, ...(options.accounts ? { FIXTURE_ACCOUNTS: "2" } : {}), ...(options.live ? { FIXTURE_LIVE: "1" } : {}), ...(options.anyApp ? { FIXTURE_ANY_APP: "1" } : {}), ...(options.host ? { FIXTURE_HOST: options.host } : {}) },
+		env: { ...process.env, FIXTURE_PORT: String(port), FIXTURE_TOKEN: token, ...(options.accounts ? { FIXTURE_ACCOUNTS: "3" } : {}), ...(options.live ? { FIXTURE_LIVE: "1" } : {}), ...(options.anyApp ? { FIXTURE_ANY_APP: "1" } : {}), ...(options.host ? { FIXTURE_HOST: options.host } : {}) },
 		stdout: "ignore", stderr: "inherit",
 	});
 	try {
@@ -29,8 +29,8 @@ async function withFixture(options: { live?: boolean; anyApp?: boolean; accounts
 		// The app starts one program without knowing about Bun or the fixture.
 		const program = join(work, "stitchgram");
 		const quoted = (values: string[]) => values.map((text) => `'${text.replaceAll("'", `'\\''`)}'`).join(" ");
-		const settings = [`STITCHGRAM_PROFILES=${options.signedOut ? profiles : join(work, "unused")}`, `FIXTURE_URL=${url}`, `FIXTURE_TOKEN=${token}`, `FIXTURE_PACE=${options.pace ?? 1_000}`];
-		writeFileSync(program, `#!/bin/sh\nexec /usr/bin/env ${quoted([...settings, process.execPath, join(import.meta.dir, "fixture-sign-in.ts")])} "$@"\n`);
+		const settings = [`STITCHGRAM_PROFILES=${profiles}`, `FIXTURE_URL=${url}`, `FIXTURE_TOKEN=${token}`, `FIXTURE_PACE=${options.pace ?? 1_000}`];
+		writeFileSync(program, `#!/bin/sh\nexec /usr/bin/env ${quoted([...settings, process.execPath, join(import.meta.dir, "fixture-program.ts")])} "$@"\n`);
 		chmodSync(program, 0o700);
 		await use({ STITCHGRAM_PROFILES: profiles, STITCHGRAM_PROGRAM: program });
 	} finally {
@@ -52,7 +52,7 @@ switch (command) {
 		mkdirSync(output, { recursive: true });
 		const program = await compileApp("Snapshots");
 		const host = "Studio";
-		await withFixture({ anyApp: true, host }, (env) => runProgram(program, option ? [output, option] : [output], { ...env, FIXTURE_HOST: host }));
+		await withFixture({ anyApp: true, host, accounts: !option }, (env) => runProgram(program, option ? [output, option] : [output], { ...env, FIXTURE_HOST: host }));
 		break;
 	}
 	case "dev": {

@@ -3,7 +3,7 @@ title: Several Telegram accounts
 description: How one service holds more than one account, how a call chooses one, and what stays separate.
 status: active
 created: 2026-12-22 16:21 +04:00
-updated: 2026-12-22 20:07 +04:00
+updated: 2026-12-23 09:25 +04:00
 type: architecture
 ---
 
@@ -13,7 +13,9 @@ One service can hold several Telegram accounts, for example a personal one and o
 
 ## Add an account
 
-1. Sign in under a new name. Use lowercase letters, digits and hyphens. The command pauses a background service and starts it again.
+On a Mac, open **Service** in the [app](mac-app.md#several-accounts) and press **Add Account…**. The command line does the same everywhere.
+
+1. Sign in under a new name. Use lowercase letters, digits and hyphens. The service works during the sign-in and restarts after it.
 
    ```sh
    stitchgram login --name work
@@ -25,7 +27,9 @@ One service can hold several Telegram accounts, for example a personal one and o
    stitchgram overview_activity --json
    ```
 
-The sign-in saves the session of `work` and adds the name to `accounts.json`. It does not touch the session of `main`. To sign in again later, run the same command. To remove the account, run `stitchgram logout --name work --confirm`.
+The sign-in saves the session of `work` and adds the name to `accounts.json`. It does not touch the session of `main`. A cancelled sign-in changes nothing. If the Telegram user is already connected under another name, the new session ends at once and the command answers `ACCOUNT_ALREADY_CONNECTED`.
+
+To sign in again later, run the same command. This time it pauses the service first, because the session of the account is in use. To remove the account, run `stitchgram logout --name work --confirm`. This also works when its session is already gone.
 
 ## Choose an account
 
@@ -71,6 +75,6 @@ These things belong to the whole service: the listener, the operator key, the [a
 | `ready` | The account accepts calls. `connection` says whether Telegram is connected now |
 | `failed` | The last attempt failed. The service tries again after a pause of 5 seconds to 5 minutes |
 
-The service does not repeat an attempt that only the operator can repair: a missing or signed-out session, or a second session of the same Telegram user. Sign in again and restart the service.
+The service does not repeat an attempt that only the operator can repair: a missing or signed-out session, or a second session of the same Telegram user. `problem` names the reason in `overview_activity`: `SESSION_MISSING`, `SESSION_SIGNED_OUT`, `SESSION_LOCKED`, `SESSION_NOT_PRIVATE` or `SESSION_DUPLICATE`. It is `null` when the service tries again by itself. After a new sign-in the service restarts on its own.
 
 A wrong `accounts.json` stops the start of the service. This includes a repeated name, because two clients on one session damage it.

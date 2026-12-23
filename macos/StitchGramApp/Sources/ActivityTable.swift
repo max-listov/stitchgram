@@ -216,8 +216,9 @@ final class ActivityTable: NSViewController, NSTableViewDelegate, NSMenuDelegate
     case .target:
       text = entry.place ?? "—"
       if let peer = entry.target {
-        store.photos.want(peer)
-        photo = store.photos.images[peer]?.circle(20) ?? Monogram(peer: peer, name: text).image(20)
+        let photos = store.photos.of(entry.account)
+        if entry.pictured != nil { photos.want(peer) }
+        photo = entry.pictured.flatMap(photos.image)?.circle(20) ?? Monogram(peer: peer, name: text).image(20)
       } else if entry.place == nil { color = .tertiaryLabelColor }
     case .caller:
       text = entry.caller

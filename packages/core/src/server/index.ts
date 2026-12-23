@@ -42,9 +42,9 @@ const [mainFiles, ...extraFiles] = readAccounts(stateRoot);
 const journal: Pick<ActivitySource, "store" | "accounts"> = {
 	store,
 	accounts: () => [
-		{ account: main.name, state: "ready", profile: main.profile, connection: main.connection() },
+		{ account: main.name, state: "ready", problem: null, profile: main.profile, connection: main.connection() },
 		...extras.map(({ account, background }) => ({
-			account: account.name, state: background.state(), profile: account.profile, connection: account.connection(),
+			account: account.name, state: background.state(), problem: background.problem(), profile: account.profile, connection: account.connection(),
 		})),
 	],
 };

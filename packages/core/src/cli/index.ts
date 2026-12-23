@@ -1,18 +1,12 @@
 #!/usr/bin/env bun
-import { readFile } from "node:fs/promises";
-import { createCli, defineCliCommand } from "stitchkit/cli";
+import { createCli } from "stitchkit/cli";
 import { bootstrapPackageProcess } from "stitchkit/process/bootstrap";
 import { createAuthHook } from "stitchkit/server";
 import { z } from "zod";
 import { stitchGramVersion } from "../core/version";
 import { appCommands } from "./app";
-import {
-	cliGlobals,
-	configureInput,
-	configureOutput,
-	profileSchema,
-	profileStore,
-} from "./profile";
+import { cliGlobals, profileStore } from "./profile";
+import { profileCommands } from "./profiles";
 import { commandSettings } from "./present";
 import { remoteSurface } from "./remote";
 import { serviceCommands } from "./service";
@@ -45,18 +39,7 @@ async function main() {
 		commands: [
 			...serviceCommands,
 			statusCommand,
-			defineCliCommand({
-				name: "configure",
-				description: "Write a private named HTTP profile (0600).",
-				input: configureInput,
-				output: configureOutput,
-				async handler({ input }) {
-					const value = profileSchema.parse(
-						JSON.parse(await readFile(input.file, "utf8")),
-					);
-					return { profile: input.name, path: store.write(input.name, value) };
-				},
-			}),
+			...profileCommands(store),
 			...appCommands,
 		],
 	});

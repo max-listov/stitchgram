@@ -1,5 +1,5 @@
 /**
- * Builds the files of a release into dist/release: one program for each system, the installer and the licenses.
+ * Builds the files of a release into dist/release: one program for each system, the SDK, the installer and the licenses.
  * It runs on a Mac, because the app and the Mac programs are signed there. It publishes nothing and never sees
  * the key of the releases: `seal:release` signs the finished folder. `--only darwin-arm64` builds for one system.
  */
@@ -7,6 +7,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PRODUCT_RELEASE_FILES } from "stitchkit/products";
+import { packageSdk } from "../../shared/scripts/package-sdk";
 import { repositoryRoot } from "../src/core/paths";
 import { buildApp, packApp } from "../src/macos/app/build";
 import { refuseBuildPath } from "./build-path";
@@ -14,6 +15,7 @@ import { compileCli } from "./compile-cli";
 import { releaseLicenses } from "./licenses";
 import { appleTool, notarize, notaryKey } from "./notarize";
 import { LICENSES, programName, releaseFolder, systems } from "./release-files";
+import { requireFreeOrSame, sdkSubject } from "./sdk-release";
 
 if (process.platform !== "darwin") throw new Error("Build a release on a Mac: it contains the signed Mac app.");
 
@@ -58,6 +60,9 @@ try {
 		}
 		console.log(name);
 	}
+	const sdk = await packageSdk(join(work, "sdk"));
+	copyFileSync(join(work, "sdk", sdk.archive), join(releaseFolder, sdk.archive));
+	console.log(`${sdk.archive}: ${await requireFreeOrSame(await sdkSubject(releaseFolder))}`);
 	writeFileSync(join(releaseFolder, LICENSES), releaseLicenses([...inputs]));
 	copyFileSync(join(repositoryRoot, "scripts", "install.sh"), join(releaseFolder, PRODUCT_RELEASE_FILES.installer));
 	console.log(`${releaseFolder}\n${notary ? "Notarized by Apple." : "Not notarized."} Next: bun run seal:release`);

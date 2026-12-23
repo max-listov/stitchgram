@@ -10,6 +10,7 @@ export {
 	activityPhotoQuery,
 	activityQuery,
 	activitySnapshot,
+	sessionProblem,
 } from "./activity";
 export type {
 	ActivityAccess,
@@ -19,6 +20,7 @@ export type {
 	ActivityPeers,
 	ActivityQuery,
 	ActivitySnapshot,
+	SessionProblem,
 } from "./activity";
 export { ACTIVITY_LIVE_CHANGES, ACTIVITY_LIVE_ENTRIES, activityLive } from "./activity-live";
 export {

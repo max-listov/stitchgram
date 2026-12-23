@@ -1,12 +1,16 @@
 import { afterAll, expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { product } from "@stitchgram/shared/product";
+import { sealInstallableRelease, verifyInstallableRelease } from "stitchdevkit/release/installable";
 import { refuseBuildPath } from "./build-path";
 import { compileCli } from "./compile-cli";
 import { releaseLicenses } from "./licenses";
 import { notaryKey, requireAccepted } from "./notarize";
 import { LICENSES, programName, releaseAssets, systems } from "./release-files";
+import { requireFreeOrSame, sdkSubject } from "./sdk-release";
 
 const root = mkdtempSync(join(tmpdir(), "stitchgram-release-test-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -60,8 +64,54 @@ test("a complete release has the programs of every system", () => {
 	const [first, ...others] = systems;
 	if (!first) throw new Error("no systems");
 	writeFileSync(join(set, programName(first)), "");
-	expect(releaseAssets(set, false).map(({ name }) => name)).toEqual([programName(first), LICENSES]);
+	expect(() => releaseAssets(set, false)).toThrow("0 SDK");
+	writeFileSync(join(set, "stitchgram-sdk-1.2.3.tgz"), "");
+	expect(releaseAssets(set, false).map(({ name, kind }) => [name, kind])).toEqual([[programName(first), "program"], ["stitchgram-sdk-1.2.3.tgz", "sdk"], [LICENSES, "licenses"]]);
 	expect(() => releaseAssets(set, true)).toThrow("1 of 4");
 	for (const target of others) writeFileSync(join(set, programName(target)), "");
-	expect(releaseAssets(set, true)).toHaveLength(5);
+	expect(releaseAssets(set, true)).toHaveLength(6);
+	writeFileSync(join(set, "stitchgram-sdk-1.2.4.tgz"), "");
+	expect(() => releaseAssets(set, true)).toThrow("2 SDK");
+});
+
+test("the signature of a release covers its SDK", async () => {
+	const set = folder("sealed");
+	for (const target of systems) writeFileSync(join(set, programName(target)), programName(target));
+	const sdk = join(set, "stitchgram-sdk-1.2.3.tgz");
+	for (const file of [sdk, join(set, LICENSES), join(set, "install.sh")]) writeFileSync(file, "fixture");
+	const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+	const signed = { ...product, publicKeys: { fixture: publicKey.export({ type: "spki", format: "pem" }).toString() } };
+	await sealInstallableRelease({
+		folder: set, product: signed, release: { version: "1.2.3", assets: releaseAssets(set, true) },
+		privateKeys: [privateKey.export({ type: "pkcs8", format: "pem" }).toString()],
+	});
+	await verifyInstallableRelease({ folder: set, product: signed });
+	await expect(verifyInstallableRelease({ folder: set, product })).rejects.toThrow();
+	writeFileSync(sdk, "changed");
+	await expect(verifyInstallableRelease({ folder: set, product: signed })).rejects.toThrow();
+});
+
+test("npm gets only the public archive of its own version, and an occupied version only with the same bytes", async () => {
+	const set = folder("sdk");
+	const manifest = { name: "@stitchgram/sdk", version: "1.2.3", publishConfig: { access: "public" } };
+	const pack = async (name: string, value: object) =>
+		void (await Bun.write(join(set, name), await new Bun.Archive({ "package/package.json": JSON.stringify(value) }, { compress: "gzip" }).bytes()));
+	await expect(sdkSubject(set)).rejects.toThrow("exactly one");
+	for (const wrong of [{ ...manifest, private: true }, { ...manifest, name: "another" }, { ...manifest, publishConfig: undefined }, { ...manifest, version: "1.2.4" }]) {
+		await pack("stitchgram-sdk-1.2.3.tgz", wrong);
+		await expect(sdkSubject(set)).rejects.toThrow();
+	}
+	await pack("stitchgram-sdk-1.2.3.tgz", manifest);
+	const subject = await sdkSubject(set);
+	expect(subject).toMatchObject({ name: "@stitchgram/sdk", version: "1.2.3" });
+
+	const registry = (bytes: Uint8Array | null) => async (url: string | URL) => {
+		if (!bytes) return new Response("{}", { status: 404 });
+		if (String(url).endsWith(".tgz")) return new Response(new Uint8Array(bytes));
+		const integrity = `sha512-${new Bun.CryptoHasher("sha512").update(bytes).digest("base64")}`;
+		return Response.json({ name: subject.name, version: subject.version, dist: { integrity, tarball: "https://registry.npmjs.org/@stitchgram/sdk/-/sdk-1.2.3.tgz" } });
+	};
+	expect(await requireFreeOrSame(subject, registry(null))).toBe("new");
+	expect(await requireFreeOrSame(subject, registry(await Bun.file(subject.archivePath).bytes()))).toBe("published");
+	await expect(requireFreeOrSame(subject, registry(new Uint8Array([1, 2, 3])))).rejects.toThrow("Raise sdk.version");
 });

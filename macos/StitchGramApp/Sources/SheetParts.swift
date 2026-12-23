@@ -50,7 +50,7 @@ struct SheetFrame<Title: View, Content: View, Buttons: View>: View {
 }
 
 struct PeerTitle: View {
-  let photos: Photos
+  let photos: Album
   let id: String
   let name: String
   let detail: String
@@ -68,6 +68,7 @@ struct PeerTitle: View {
 /// Finds a person or a bot in the account's chats. Telegram is asked only when the user says so.
 struct PeerPicker: View {
   let store: ServiceStore
+  let account: String
   let title: String
   let prompt: String
   let kinds: [API.ActivityPeersInputKind]
@@ -118,7 +119,7 @@ struct PeerPicker: View {
         let isTaken = taken.contains(peer.id)
         Button { choose(peer) } label: {
           HStack(spacing: 10) {
-            Avatar(photos: store.photos, peer: peer.id, name: peer.title, size: 30)
+            Avatar(photos: store.photos.of(account), peer: peer.id, name: peer.title, size: 30)
             VStack(alignment: .leading, spacing: 1) {
               Text(peer.title).lineLimit(1)
               Text(peer.facts).font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
@@ -140,7 +141,7 @@ struct PeerPicker: View {
     lookingUp = lookUp
     defer { lookingUp = false }
     do {
-      let peers = try await store.peers(text, kinds: kinds, lookUp: lookUp)
+      let peers = try await store.peers(text, kinds: kinds, lookUp: lookUp, of: account)
       guard !Task.isCancelled else { return }
       found = peers
       failure = nil

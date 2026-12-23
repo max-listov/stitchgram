@@ -1,3 +1,4 @@
+import type { SessionProblem } from "@stitchgram/shared";
 import { createLogger } from "../core/logger";
 import { safeCause } from "../core/safe-cause";
 import { sessionRejection } from "../core/session";
@@ -24,6 +25,7 @@ export function backgroundAccount(options: {
 }) {
 	const stopping = new AbortController();
 	let state: AccountState = "connecting";
+	let problem: SessionProblem | null = null;
 	let app: Startable | undefined;
 
 	async function attempts() {
@@ -45,7 +47,10 @@ export function backgroundAccount(options: {
 					account: options.name, durationMs: Date.now() - started, cause: safeCause(error),
 					...(rejected ? { reason: rejected.message } : { retryInMs: pause }),
 				});
-				if (rejected) return;
+				if (rejected) {
+					problem = rejected.code;
+					return;
+				}
 			}
 			await waitFor(pause, stopping.signal);
 			pause = Math.min(pause * 2, LONGEST_PAUSE_MS);
@@ -54,6 +59,8 @@ export function backgroundAccount(options: {
 	let running: Promise<void> | undefined;
 	return {
 		state: () => state,
+		/** Why nothing tries again. Null while another attempt can still succeed. */
+		problem: () => problem,
 		start() {
 			running ??= attempts();
 		},

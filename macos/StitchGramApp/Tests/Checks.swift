@@ -1,5 +1,4 @@
 import AppKit
-import CoreImage
 import SwiftUI
 
 /// Checks without a test framework, so a build needs only the Swift compiler.
@@ -40,6 +39,8 @@ enum Checks {
   }
 
   @MainActor static func main() async throws {
+    // A run that is stopped from outside still shows what it has found.
+    setvbuf(stdout, nil, _IOLBF, 0)
     try text()
     try lists()
     try clearing()
@@ -53,57 +54,11 @@ enum Checks {
     panel()
     agents()
     await photos()
+    try await tool()
     try await service()
     await signIn()
     print(failures == 0 ? "All app checks passed" : "\(failures) app checks failed")
     exit(failures == 0 ? 0 : 1)
-  }
-
-  /// The questions come from the fixture program, which runs the real setup.
-  @MainActor static func signIn() async {
-    for id in ["12345", "1"] { expect(SignIn.isKeyID(id), "an api_id is a number") }
-    for id in ["", "0", "12a", "12345678901"] { expect(!SignIn.isKeyID(id), "not an api_id: \(id)") }
-    expect(SignIn.isKeyHash(String(repeating: "a1", count: 16)) && !SignIn.isKeyHash(String(repeating: "g", count: 32)), "an api_hash has 32 hexadecimal digits")
-
-    let code = "tg://login?token=\(String(repeating: "Zm9v", count: 11))"
-    let view = NSHostingView(rootView: QRCode(text: code))
-    view.setFrameSize(view.fittingSize)
-    if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-      view.cacheDisplay(in: view.bounds, to: bitmap)
-      let found = bitmap.cgImage.map { CIDetector(ofType: CIDetectorTypeQRCode, context: nil)?.features(in: CIImage(cgImage: $0)) ?? [] }
-      expect((found?.first as? CIQRCodeFeature)?.messageString == code, "a phone reads the code with the mark on it")
-    }
-
-    let good = String(repeating: "a", count: 32)
-    let signIn = SignIn(.setup)
-    func reaches(_ what: String, _ matches: (SignIn.Step) -> Bool) async {
-      for _ in 0..<200 where !(matches(signIn.step) && !signIn.waiting) { try? await Task.sleep(for: .milliseconds(25)) }
-      expect(matches(signIn.step), "\(what), not \(signIn.step)")
-    }
-    signIn.start()
-    await reaches("keys come first") { $0 == .keys }
-    signIn.answer(keys: "12345", hash: String(repeating: "0", count: 32))
-    await reaches("refused keys are asked for again") { $0 == .keys && signIn.mistake != nil }
-    signIn.answer(keys: "12345", hash: good)
-    await reaches("the code is the first way") { if case .qr = $0 { true } else { false } }
-    signIn.use(phone: true)
-    await reaches("a new sign-in starts") { $0 == .keys }
-    signIn.answer(keys: "12345", hash: good)
-    await reaches("the phone number is the other way") { $0 == .phone }
-    signIn.answer("+15550100")
-    await reaches("Telegram sends a code") { $0 == .code(inApp: true) }
-    signIn.answer("00000")
-    await reaches("a wrong code has a reason") { $0 == .code(inApp: true) && signIn.mistake != nil }
-    signIn.answer("12345")
-    await reaches("the password has a hint") { $0 == .password(hint: "the usual one") }
-    expect(signIn.mistake == nil, "a corrected mistake disappears")
-    signIn.answer("secret")
-    await reaches("the service runs") { $0 == .done(name: "Emma Miller (@emmamiller_demo)") }
-
-    let broken = SignIn(.setup, program: URL(filePath: "/usr/bin/false"))
-    broken.start()
-    for _ in 0..<100 { if case .failed = broken.step { break }; try? await Task.sleep(for: .milliseconds(20)) }
-    if case .failed = broken.step {} else { expect(false, "a program that ends early is a failure") }
   }
 
   static func text() throws {
@@ -131,22 +86,22 @@ enum Checks {
     let log = Log()
     let png = NSImage(size: NSSize(width: 2, height: 2), flipped: false) { NSColor.red.setFill(); $0.fill(); return true }.tiffRepresentation
     let photos = Photos()
-    photos.read = { peer in
+    photos.read = { _, peer in
       log.reads.append(peer)
       if log.fail { throw ServiceProblem.unreachable }
       return peer == "none" ? nil : png
     }
     let settle = { try? await Task.sleep(for: .milliseconds(30)) }
     let start = Date.now
-    photos.want("a"); photos.want("a"); photos.want("none")
+    photos.want(.init(account: "main", peer: "a")); photos.want(.init(account: "main", peer: "a")); photos.want(.init(account: "main", peer: "none"))
     _ = await settle()
-    expect(log.reads == ["a", "none"] && photos.images.keys.sorted() == ["a"], "each peer is asked once")
+    expect(log.reads == ["a", "none"] && photos.images.keys.map(\.peer).sorted() == ["a"], "each peer is asked once")
     log.fail = true
-    photos.want("a", now: start + 7 * 3600)
+    photos.want(.init(account: "main", peer: "a"), now: start + 7 * 3600)
     _ = await settle()
-    expect(log.reads.count == 3 && photos.images["a"] != nil, "a failure keeps the old photo")
+    expect(log.reads.count == 3 && photos.of(nil).image("a") != nil && photos.of("work").image("a") == nil, "a failure keeps the old photo")
     log.fail = false
-    photos.want("late")
+    photos.want(.init(account: "main", peer: "late"))
     photos.clear()
     _ = await settle()
     expect(photos.images.isEmpty, "a photo from the previous connection is dropped")
@@ -350,24 +305,24 @@ enum Checks {
     let store = ServiceStore(settings: settings, ownerPasses: owner.pass)
     store.start()
     for _ in 0..<100 where store.overview == nil { try await Task.sleep(for: .milliseconds(50)) }
-    expect(store.hasSeveralAccounts && store.overview?.accounts.last?.status == "Connecting to Telegram", "another account shows its own state")
     await store.loadAccess()
-    guard let bot = try await store.peers("@booking_demo_bot", kinds: [.bot]).first else { return expect(false, "a bot is found by username") }
-    expect(try await store.peers("ma", kinds: [.person]).map(\.title).sorted() == ["Leo Marsh", "Maya Chen"], "people are found by name")
+    try await accounts(store)
+    guard let bot = try await store.peers("@booking_demo_bot", kinds: [.bot], of: "main").first else { return expect(false, "a bot is found by username") }
+    expect(try await store.peers("ma", kinds: [.person], of: "main").map(\.title).sorted() == ["Leo Marsh", "Maya Chen"], "people are found by name")
     let input = API.GrantsIssueInput(
       peer: bot.id, subject: "runner", project: "example/shop", task: "check", durationMinutes: Bound.unlimited.field(), maxReads: Bound.value(100).field(),
       maxWrites: Bound.value(10).field(), allowWrites: true, allowMedia: false, effectsAcknowledged: true, operator: ServiceStore.operatorName, botUsername: bot.username)
-    expect(try await store.issue(input).hasPrefix("tgt_"), "a new key is returned")
+    expect(try await store.issue(input, for: "main").hasPrefix("tgt_"), "a new key is returned")
     func grant() -> Grant? { store.access?.grants.first { $0.peer == bot.id } }
     expect(grant()?.expiresAt == nil && grant()?.maxWrites == 10 && grant()?.issuedBy == ServiceStore.operatorName, "the list has the new key at once")
-    do { _ = try await store.issue(input); expect(false, "a second key for the same bot is refused") } catch { expect(error is AccessRefusal, "the refusal has a reason") }
+    do { _ = try await store.issue(input, for: "main"); expect(false, "a second key for the same bot is refused") } catch { expect(error is AccessRefusal, "the refusal has a reason") }
     guard let issued = grant() else { return expect(false, "the key is in the list") }
     try await store.update(API.GrantsUpdateInput(id: issued.id, durationMinutes: Bound.value(60).field(), maxWrites: Bound.unlimited.field(), effectsAcknowledged: true))
     expect(grant()?.expiresAt != nil && grant()?.maxWrites == nil && grant()?.maxReads == 100, "only the changed limits change")
     try await store.revoke(issued)
     expect(grant()?.isActive(at: .now) == false, "a revoked key is not active")
-    guard let nobody = try await store.peers("Leo").first else { return expect(false, "a person is found by name") }
-    let token = try await store.issue(API.KeysIssueInput(name: "Reader", chats: [.string(nobody.id)], writing: .deny, durationMinutes: Bound.value(60).field()))
+    guard let nobody = try await store.peers("Leo", of: "main").first else { return expect(false, "a person is found by name") }
+    let token = try await store.issue(API.KeysIssueInput(name: "Reader", chats: [.string(nobody.id)], writing: .deny, durationMinutes: Bound.value(60).field()), for: "main")
     func chatKey() -> ChatKey? { store.access?.keys.first { $0.name == "Reader" } }
     expect(token.hasPrefix("tgk_") && chatKey()?.reach == nobody.title && chatKey()?.maxReads == 1_000, "a key for one chat is made")
     guard let made = chatKey() else { return expect(false, "the key for chats is in the list") }
@@ -378,11 +333,11 @@ enum Checks {
     let freed = API.KeysUpdateInput(id: made.id, writing: .allow)
     expect(await cancelled { try await store.update(freed) } && chatKey()?.writing == .ask, "without the owner the key still asks")
     let free = API.KeysIssueInput(name: "Writer", chats: [.string(nobody.id)], writing: .allow)
-    expect(await cancelled { _ = try await store.issue(free) } && store.access?.keys.contains { $0.name == "Writer" } == false, "without the owner no key writes freely")
+    expect(await cancelled { _ = try await store.issue(free, for: "main") } && store.access?.keys.contains { $0.name == "Writer" } == false, "without the owner no key writes freely")
     owner.present = true
     try await store.update(freed)
     expect(chatKey()?.writing == .allow, "the owner lets the key write")
-    expect(try await store.issue(free).hasPrefix("tgk_"), "the owner makes a key that writes")
+    expect(try await store.issue(free, for: "main").hasPrefix("tgk_"), "the owner makes a key that writes")
     expect(owner.asked.count == 4 && owner.asked.first == "let “Reader” write without asking", "each of the four names its key")
     try await store.update(API.KeysUpdateInput(id: made.id, chats: [.string(nobody.id)]))
     try await store.revoke(made)
@@ -431,16 +386,16 @@ enum Checks {
     let unknown = Person(id: "5", title: nil, username: nil, note: "Somebody")
     expect(unknown.name == "5" && unknown.facts.isEmpty, "a note never looks like a name")
     do {
-      try await store.add(bot, note: "x")
+      try await store.add(bot, note: "x", to: "main")
       expect(false, "a program that is not the installed app cannot add a person")
     } catch { expect((error as? AccessRefusal)?.reason.contains("install") == true, "the app says why it was refused") }
-    await store.report { try await store.remove(Person(id: "512000111", title: nil, username: nil, note: "")) }
+    await store.report { try await store.remove(Person(id: "512000111", title: nil, username: nil, note: ""), from: "main") }
     await store.loadAccess()
     expect(people == 2 && store.access?.recipients.count == 2, "the people list did not change")
 
     let before = owner.asked.count
     owner.present = false
-    expect(await cancelled { try await store.add(bot, note: "x") } && owner.asked.count == before + 1, "a new person needs the owner")
+    expect(await cancelled { try await store.add(bot, note: "x", to: "main") } && owner.asked.count == before + 1, "a new person needs the owner")
 
     // The feed brings the records of the calls above a moment later.
     for _ in 0..<100 where store.recent.first?.operation != "remove" { try await Task.sleep(for: .milliseconds(50)) }
@@ -463,6 +418,7 @@ enum Checks {
     expect(history.scope == nil && history.selected?.id == 1, "a link shows its record outside the current filter")
     try await window(store)
     quitting(store)
+    try await management(store, owner)
   }
 
   /// The owner said no, and nobody has to hear about it.

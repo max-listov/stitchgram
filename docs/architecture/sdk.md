@@ -1,9 +1,9 @@
 ---
 title: StitchGram TypeScript SDK
-description: Install the private client archive, choose the credential for a job and reconcile uncertain bot actions.
+description: Install the client, choose the credential for a job and reconcile uncertain bot actions.
 status: active
 created: 2026-12-12 12:13 +04:00
-updated: 2026-12-22 21:18 +04:00
+updated: 2026-12-23 09:28 +04:00
 type: architecture
 ---
 
@@ -11,30 +11,30 @@ type: architecture
 
 `@stitchgram/sdk` calls a running [StitchGram service](stitchkit-foundation.md) over HTTP. It never loads a Telegram session or reads local profiles. Supply the service origin and a credential from your own secret store.
 
-## Install a verified archive
+## Install
 
-1. In the source checkout, build and verify the package.
+Each [release](https://github.com/max-listov/stitchgram/releases/latest) has the package as `stitchgram-sdk-<version>.tgz`. Install it by its address, together with its two peers.
 
-   ```sh
-   bun install --frozen-lockfile
-   bun run sdk:pack
-   ```
+```sh
+bun add https://github.com/max-listov/stitchgram/releases/download/v<release>/stitchgram-sdk-<version>.tgz stitchkit zod
+```
 
-2. Copy the archive and the matching `.tgz.sha256` from `dist/sdk/` into the consumer's private `vendor/` directory. In that directory, check the digest against the trusted build report.
+`npm install` accepts the same address. The lockfile keeps the digest of the archive, so a changed file is refused later. To check the signature too, compare the archive with the signed `SHA256SUMS` of the release.
 
-   ```sh
-   shasum -a 256 -c stitchgram-sdk-0.7.2.tgz.sha256
-   ```
+The release workflow can also publish the same archive to npm as `@stitchgram/sdk`. It is [switched off](../guide/development.md#publish-the-sdk-to-npm) until the npm organization exists.
 
-3. From the consuming package, install the archive and its peers. Keep the relative archive path and lockfile together. Use a new, immutable path for each replacement.
+The SDK has its own version, which changes only with its contents. The description of the product in `@stitchgram/sdk/product` has the public keys of the release that it came with. An older SDK can refuse a release that a newer key signed.
 
-   ```sh
-   bun add ./vendor/stitchgram-sdk-0.7.2.tgz stitchkit@0.149.0 zod@4.6.7
-   ```
+### Build it from the source
 
-The package is not in a registry. You build it from the source. The build report and adjacent manifest record the digest, bytes and engine requirements. Use `bun run sdk:verify` for a temporary build that exercises the same checks.
+```sh
+bun install --frozen-lockfile
+bun run sdk:pack
+```
 
-The `sdk` section of the [shared manifest](../../packages/shared/package.json) owns the archive version and peer ranges. The workspace dependencies select the versions used to build and test it. The packer rejects an installed peer outside the declared range. Review compatibility before changing a range and assign a new archive version when its contents change.
+The archive, its checksum and a manifest are in `dist/sdk/`. Use `bun run sdk:verify` for a temporary build that exercises the same checks.
+
+The `sdk` section of the [shared manifest](../../packages/shared/package.json) owns the version and the peer ranges. The workspace dependencies select the versions used to build and test it. The packer rejects an installed peer outside the declared range. Review compatibility before changing a range, and raise the version when the contents change.
 
 ## Try a local build
 
@@ -139,7 +139,7 @@ Keep one stable `actionKey` per logical action. A write can have reached Telegra
 - `fields` lists the paths of the rejected fields for an `input` error. It omits their values and the names of unknown keys.
 - Import `telegramInputs` and `telegramOutputs` from `@stitchgram/sdk/telegram`. [Bot schemas and types](../../packages/shared/src/testing.ts) live in `@stitchgram/sdk/testing`. An application that installs StitchGram imports `product` from `@stitchgram/sdk/product`: the repository, the command and the public key of the releases. Relays can use `testGrantDraft` and `testPublicAction` to keep operator identity and button intent under their own control.
 
-SDK 0.7.2 requires StitchKit `>=0.147.0 <0.150.0`. Its typed JSON POST adapter prepares each input once and sends the validated value with defaults applied. The clients retain separate credentials, cancellation and error handling.
+SDK 0.8.0 requires StitchKit `>=0.147.0 <0.150.0`. Its account overview names the `problem` of an account that does not connect, so `activity.overview` needs the service 0.6.0 or newer. Its typed JSON POST adapter prepares each input once and sends the validated value with defaults applied. The clients retain separate credentials, cancellation and error handling.
 
 The [package builder](../../packages/shared/scripts/package-sdk.ts) checks the installed exports under Node and Bun. StitchKit checks forbidden imports in declarations and in the browser dependency graph, including installed peers. It bundles each of the three entry points and loads it in an isolated context without Node or DOM globals. Keep operator tokens out of browser code.
 

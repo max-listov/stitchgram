@@ -22,6 +22,8 @@ export interface Installation {
 	signIn(options: SignInOptions): Promise<SignInResult>;
 	/** Whether the service answers and has its account. */
 	ready(port: number, timeoutMs: number): Promise<boolean>;
+	/** The Telegram users that the running service has connected, with the name of each account. */
+	users(port: number): Promise<ReadonlyMap<string, string>>;
 	/** Ends the questions. A service that is already starting is not interrupted. */
 	signal: AbortSignal;
 }
@@ -76,17 +78,18 @@ function saveKeys(root: string, keys: ApiKeys) {
 }
 
 /** Signs in one account. The keys are asked for only when the configuration has none. */
-async function connectAccount({ root, sessions, person, signIn, signal }: Installation, account: string) {
+async function connectAccount({ root, sessions, person, signIn, signal }: Installation, account: string, users: ReadonlyMap<string, string> = new Map()) {
 	mkdirSync(root, { recursive: true, mode: 0o700 });
 	const session = sessions(account);
 	await session.check();
 	const saved = savedKeys(root);
+	const taken = new Map([...users].filter(([, name]) => name !== account));
 	for (let refused = false; ; refused = true) {
 		const keys = saved ?? (await person.keys(refused));
 		const keep = async () => {
 			if (!savedKeys(root)) saveKeys(root, keys);
 		};
-		const result = await signIn({ session, keys, person, onKeysAccepted: keep, signal });
+		const result = await signIn({ session, keys, taken, person, onKeysAccepted: keep, signal });
 		if (!result.keysRefused) {
 			await keep();
 			rememberAccount(root, account);
@@ -108,6 +111,13 @@ export async function startService({ root, person, manager }: Installation) {
 	person.show({ show: "running", port: portOf(root), changed: action !== "unchanged", startsAtBoot });
 }
 
+async function requireNoService(root: string) {
+	if (await answers(portOf(root)))
+		throw new AppError("SERVICE_RUNNING", {
+			message: "A service still uses this account.", status: 409, hint: "Stop it in its terminal, then run this command again.",
+		});
+}
+
 /**
  * Does something that a running service would disturb: a session has one client, and a key has one reader.
  * After a failure the service that ran starts again. Returns whether this computer has an installed service.
@@ -121,10 +131,7 @@ export async function whileStopped(installation: Installation, work: () => Promi
 		await manager?.stop();
 	}
 	try {
-		if (await answers(portOf(root)))
-			throw new AppError("SERVICE_RUNNING", {
-				message: "A service still uses this account.", status: 409, hint: "Stop it in its terminal, then run this command again.",
-			});
+		await requireNoService(root);
 		await work();
 	} catch (error) {
 		if (running) await startAgain(installation, error, patienceMs);
@@ -133,9 +140,18 @@ export async function whileStopped(installation: Installation, work: () => Promi
 	return installed;
 }
 
-/** Signs in again, or adds an account. The service stops for the sign-in and starts again after it. */
+/**
+ * Signs in again, or adds an account. A listed account has a session that the service uses, so the service stops
+ * for the sign-in. Nothing uses the session of a new account: the service works on, and only a finished sign-in restarts it.
+ */
 export async function login(installation: Installation, account = MAIN_ACCOUNT, patienceMs?: number): Promise<void> {
-	if (await whileStopped(installation, () => connectAccount(installation, account), patienceMs)) await startService(installation);
+	const { root, manager, users } = installation;
+	const connect = async () => connectAccount(installation, account, known);
+	const isNew = !readAccounts(root).some(({ name }) => name === account);
+	if (isNew && !(await manager?.status())?.installed) await requireNoService(root);
+	const known = await users(portOf(root));
+	if (isNew) await connect();
+	if (await whileStopped(installation, isNew ? async () => {} : connect, patienceMs)) await startService(installation);
 }
 
 /**

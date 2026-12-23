@@ -3,7 +3,7 @@ title: StitchGram runtime and StitchKit contracts
 description: How one managed Telegram session serves HTTP, CLI and MCP requests and reports uncertain outcomes.
 status: active
 created: 2026-12-12 11:41 +04:00
-updated: 2026-12-23 06:44 +04:00
+updated: 2026-12-23 09:25 +04:00
 type: architecture
 ---
 
@@ -34,7 +34,7 @@ This section describes the main account. [Other accounts](several-accounts.md) h
 
 The [application](../../packages/core/src/core/application.ts) manages the Telegram client, bounded operations and HTTP listener. An enabled event configuration adds a directory inbox and an optional intake handler.
 
-1. The operator signs in with `setup` or `login`. One [sign-in](../../packages/core/src/operator/sign-in.ts) asks its questions through a [conversation](../../packages/core/src/operator/conversation.ts), which the terminal and the app each draw. The command stops a background service first and starts it again, also after a cancel or a failure. The answers never appear in the terminal or in a log. The API ID and hash are stored when Telegram has accepted them, the session after the complete sign-in.
+1. The operator signs in with `setup` or `login`. One [sign-in](../../packages/core/src/operator/sign-in.ts) asks its questions through a [conversation](../../packages/core/src/operator/conversation.ts), which the terminal and the app each draw. The sign-in of an existing account stops a background service first and starts it again, also after a cancel or a failure. The session of a new account has no other user, so the service works until that sign-in is complete. The answers never appear in the terminal or in a log. The API ID and hash are stored when Telegram has accepted them, the session after the complete sign-in.
 2. The service requires an existing authorized session. A missing session, a locked keychain, I/O failures and an unauthorized account stop startup. A permission failure must never trigger a new login.
 3. The client connects, verifies authorization and [saves the session](#where-the-session-is-kept). The server warms the peer cache from dialogs before listening. Failed startup cleans up the client.
 4. The operation runner admits up to four simultaneous operations without a waiting queue. Excess account requests receive HTTP 503. A caller that stops waiting cannot free a permit for work still running. `waitForMessage` runs in a separate lane of 16 waits, which a stop ends at once.

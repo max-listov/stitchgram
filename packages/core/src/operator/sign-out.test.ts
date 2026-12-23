@@ -33,7 +33,7 @@ function installation(calls: string[], state = { installed: true, running: true 
 		status: async () => ({ ...state, startsAtBoot: true }),
 	};
 	const silent = { keys: () => Promise.reject(new Error("asked")), ask: () => Promise.reject(new Error("asked")), show() {} };
-	return { root, sessions: accountSessions(root, "linux"), manager, person: silent, signal: never, ready: async () => true, signIn: () => Promise.reject(new Error("signed in")) };
+	return { root, sessions: accountSessions(root, "linux"), manager, person: silent, signal: never, ready: async () => true, users: async () => new Map(), signIn: () => Promise.reject(new Error("signed in")) };
 }
 const left = () => ["session.txt", "session.work.txt"].filter(has);
 /** Ends sessions like the real one, except the accounts that Telegram does not answer for. */
@@ -54,6 +54,15 @@ test("another account is signed out and forgotten, and the service runs again wi
 	expect(calls).toEqual(["stop", "install"]);
 	expect(["session.work.txt", "watch.work.json", "events.work.json", "session.txt", "watch.json"].map(has)).toEqual([false, false, false, true, true]);
 	expect(JSON.parse(readFileSync(join(root, "accounts.json"), "utf8"))).toEqual({ accounts: [] });
+});
+
+test("an account without a session is only forgotten, and the main one is not", async () => {
+	rmSync(join(root, "session.work.txt"));
+	const asked = () => Promise.reject(new Error("asked Telegram"));
+	expect(await signOut(installation([]), ["work"], asked)).toEqual({ accounts: [{ account: "work", result: "already-ended" }], service: "running", signedIn: ["main"] });
+	expect(JSON.parse(readFileSync(join(root, "accounts.json"), "utf8"))).toEqual({ accounts: [] });
+	rmSync(join(root, "session.txt"));
+	for (const name of ["main", "work"]) await expect(signOut(installation([]), [name], asked)).rejects.toMatchObject({ code: "NOT_SIGNED_IN" });
 });
 
 test("without the main account nothing starts the service again", async () => {

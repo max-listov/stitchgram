@@ -14,6 +14,7 @@ import { z } from "zod";
 import { standalone } from "../core/paths";
 import {
 	buildServicePathEnv,
+	programPath,
 	readTheLog,
 	requireSameInstallation,
 	type ServiceProgram,
@@ -65,6 +66,8 @@ export function renderMacService(service: MacService, homeDir = homedir()): stri
 		environmentVariables: {
 			HOME: homeDir,
 			PATH: buildServicePathEnv(service.command[0], service.workingDirectory, homeDir),
+			// The app runs its commands with this program, so a service from a checkout has the same buttons.
+			STITCHGRAM_PROGRAM: programPath(),
 			...service.environment,
 		},
 		keepAlive: true,

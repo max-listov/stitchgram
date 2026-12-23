@@ -5,12 +5,12 @@ import SwiftUI
 @MainActor
 final class SignInWindow: NSObject, NSWindowDelegate {
   private let onClose: () -> Void
-  private let openAccess: () -> Void
+  private let openAccess: (String) -> Void
   private var window: NSWindow?
   private var signIn: SignIn?
 
   /// `onClose` runs after the window is gone, whatever the person did in it.
-  init(onClose: @escaping () -> Void, openAccess: @escaping () -> Void) {
+  init(onClose: @escaping () -> Void, openAccess: @escaping (String) -> Void) {
     self.onClose = onClose
     self.openAccess = openAccess
   }
@@ -22,7 +22,7 @@ final class SignInWindow: NSObject, NSWindowDelegate {
       self.signIn = signIn
       window = Self.make(signIn, close: { [weak self] in self?.window?.close() }, openAccess: { [weak self] in
         self?.window?.close()
-        self?.openAccess()
+        self?.openAccess(signIn.account ?? ServiceStore.mainAccount)
       })
       window?.delegate = self
       window?.center()

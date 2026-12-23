@@ -3,6 +3,7 @@ import SwiftUI
 /// Makes a key for chosen chats, or changes one while it works.
 struct ChatKeySheet: View {
   let store: ServiceStore
+  let account: String
   let current: ChatKey?
   @Environment(\.dismiss) private var dismiss
   @State private var name: String
@@ -17,8 +18,9 @@ struct ChatKeySheet: View {
   @State private var token: String?
   @State private var action = SheetAction()
 
-  init(store: ServiceStore, key: ChatKey? = nil, name: String = "", chats: [API.ChatKeyChat] = [], writing: API.Writing = .ask, token: String? = nil) {
+  init(store: ServiceStore, account: String, key: ChatKey? = nil, name: String = "", chats: [API.ChatKeyChat] = [], writing: API.Writing = .ask, token: String? = nil) {
     self.store = store
+    self.account = account
     current = key
     _name = State(initialValue: key?.name ?? name)
     _everywhere = State(initialValue: key.map { $0.chats == nil } ?? false)
@@ -34,7 +36,7 @@ struct ChatKeySheet: View {
     if let token {
       KeyReady(key: token) { title("The key is ready") }
     } else if picking {
-      PeerPicker(store: store, title: "Add a Chat", prompt: "Name, @username or ID", kinds: [.person, .bot, .group, .channel],
+      PeerPicker(store: store, account: account, title: "Add a Chat", prompt: "Name, @username or ID", kinds: [.person, .bot, .group, .channel],
                  taken: Set(chats.map(\.id)), takenNote: "Added", back: { picking = false }) { peer in
         chats.append(.init(id: peer.id, title: peer.title, username: peer.username))
         picking = false
@@ -71,7 +73,7 @@ struct ChatKeySheet: View {
 
   private var editor: some View {
     SheetFrame(action: action) {
-      title(current.map { "\($0.lastUse(now: .now)) · \($0.end(now: .now))" } ?? "For an agent or a program")
+      title(current.map { "\($0.lastUse(now: .now)) · \($0.end(now: .now))" } ?? (store.hasSeveralAccounts ? "Opens chats of “\(account)” only" : "For an agent or a program"))
     } content: {
       SwiftUI.Section { TextField("Name", text: $name, prompt: Text("Who uses it and for what")) }
       SwiftUI.Section {
@@ -82,7 +84,7 @@ struct ChatKeySheet: View {
         if !everywhere {
           ForEach(chats, id: \.id) { chat in
             HStack(spacing: 10) {
-              Avatar(photos: store.photos, peer: chat.id, name: chat.title, size: 24)
+              Avatar(photos: store.photos.of(account), peer: chat.id, name: chat.title, size: 24)
               Text(chat.title).lineLimit(1)
               Spacer(minLength: 8)
               Button { chats.removeAll { $0.id == chat.id } } label: { Image(systemName: "minus.circle.fill").foregroundStyle(.secondary) }
@@ -134,7 +136,7 @@ struct ChatKeySheet: View {
       let input = API.KeysIssueInput(
         name: cleanName, chats: everywhere ? nil : chats.map { .string($0.id) }, writing: writing,
         durationMinutes: term.field(), maxReads: reads.field(), maxWrites: writes.field())
-      action.run({ token = try await store.issue(input) }, then: {})
+      action.run({ token = try await store.issue(input, for: account) }, then: {})
     }
   }
 
@@ -161,16 +163,18 @@ struct ChatKeySheet: View {
 struct RequestRow: View {
   let store: ServiceStore
   let request: Approval
+  /// `nil`: the account of the key is not connected.
+  let account: String?
   let now: Date
   @State private var working = false
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
-      Avatar(photos: store.photos, peer: request.chat.id, name: request.chat.title, size: 32)
+      Avatar(photos: store.photos.of(account), peer: request.chat.id, name: request.chat.title, size: 32)
       VStack(alignment: .leading, spacing: 7) {
         VStack(alignment: .leading, spacing: 2) {
           Text("\(request.title) · \(request.chat.title)").fontWeight(.medium)
-          Text("\(request.key.name) · \(left)").font(.caption).foregroundStyle(.secondary)
+          Text([request.key.name, store.hasSeveralAccounts ? account ?? "account not connected" : nil, left].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
         }
         if let text = request.text { quote(text) }
         ForEach(request.messages, id: \.id) { message in
@@ -217,7 +221,9 @@ struct RequestRow: View {
 struct ChatKeyRow<Actions: View>: View {
   let key: ChatKey
   let now: Date
-  let photos: Photos
+  let photos: Album
+  /// Its account is not connected here.
+  let stray: Bool
   @ViewBuilder let actions: () -> Actions
 
   var body: some View {
@@ -244,5 +250,5 @@ struct ChatKeyRow<Actions: View>: View {
     .padding(.vertical, 1)
     .help(key.chats?.map(\.title).joined(separator: "\n") ?? "Every chat of the account")
   }
-  private func facts(_ parts: [String]) -> some View { Text(parts.joined(separator: " · ")) }
+  private func facts(_ parts: [String]) -> some View { Text(((stray ? ["account not connected"] : []) + parts).joined(separator: " · ")) }
 }
