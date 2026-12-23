@@ -4,7 +4,7 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: [ "v*" ]
   workflow_dispatch:
 
 permissions:
@@ -43,7 +43,6 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
-      - run: brew install librsvg
       - name: Import the signing identity
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -69,7 +68,7 @@ jobs:
           retention-days: 3
 
   seal:
-    needs: [verify, build]
+    needs: [ verify, build ]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
@@ -102,7 +101,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: [xcode-27, macos-26-intel, ubuntu-24.04, ubuntu-24.04-arm]
+        system: [ xcode-27, macos-26-intel, ubuntu-24.04, ubuntu-24.04-arm ]
     runs-on: ${{ matrix.system }}
     timeout-minutes: 15
     steps:

@@ -10,7 +10,9 @@ export const standalone = import.meta.dir.startsWith('/$bunfs/');
 export const repositoryRoot = resolve(import.meta.dir, '../../../..');
 
 /** The account configuration, sessions and policies: in the user's folder, or in the checkout that runs the service. */
-export const stateRoot = standalone ? join(homedir(), '.config', 'stitchgram') : repositoryRoot;
+export const stateRoot = standalone
+  ? join(homedir(), '.config', 'stitchgram')
+  : repositoryRoot;
 
 /** How a person starts a command of this installation, for example `stitchgram login`. */
 export const commandPrefix = standalone ? 'stitchgram' : 'bun run cli';
@@ -21,15 +23,21 @@ export function runtimePath(path: string): string {
 
 function inside(path: string, root: string): boolean {
   const rest = relative(root, path);
-  return rest === '' || (rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest));
+  return (
+    rest === '' || (rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest))
+  );
 }
 
 export function externalPath(path: string): string {
   if (!isAbsolute(path)) throw notUsable('PATH_NOT_ABSOLUTE');
   const normalized = resolve(path);
   let ancestor = normalized;
-  while (!existsSync(ancestor) && dirname(ancestor) !== ancestor) ancestor = dirname(ancestor);
-  if (inside(normalized, stateRoot) || inside(realpathSync(ancestor), realpathSync(stateRoot))) {
+  while (!existsSync(ancestor) && dirname(ancestor) !== ancestor)
+    ancestor = dirname(ancestor);
+  if (
+    inside(normalized, stateRoot) ||
+    inside(realpathSync(ancestor), realpathSync(stateRoot))
+  ) {
     throw notUsable('PATH_NOT_ALLOWED');
   }
   return normalized;

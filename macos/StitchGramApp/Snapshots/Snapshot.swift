@@ -28,9 +28,7 @@ enum Snapshot {
     if live { return try await Screen.draw(store, to: output) }
     for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
       NSApp.appearance = NSAppearance(named: appearance)
-      let state = PanelState()
-      state.isOpen = true
-      let panel = NSHostingView(rootView: PanelView(store: store, state: state, open: { _, _ in })
+      let panel = NSHostingView(rootView: PanelView(store: store, open: { _, _ in })
         .background(Color(nsColor: .windowBackgroundColor)))
       let host = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
       host.backgroundColor = .clear
@@ -71,13 +69,13 @@ enum Snapshot {
       seen.start()
       for _ in 0..<100 where seen.overview == nil { try await Task.sleep(for: .milliseconds(50)) }
       seen.clearNews()
-      let panel = NSHostingView(rootView: PanelView(store: seen, state: PanelState(), open: { _, _ in }))
+      let panel = NSHostingView(rootView: PanelView(store: seen, open: { _, _ in }))
       panel.setFrameSize(panel.fittingSize)
       try await save(panel, output.appending(path: "panel-cleared.png"))
     }
     let offline = ServiceStore()
     offline.lose(.unreachable)
-    let panel = NSHostingView(rootView: PanelView(store: offline, state: PanelState(), open: { _, _ in })
+    let panel = NSHostingView(rootView: PanelView(store: offline, open: { _, _ in })
       .background(Color(nsColor: .windowBackgroundColor)))
     panel.setFrameSize(panel.fittingSize)
     try await save(panel, output.appending(path: "panel-offline.png"))

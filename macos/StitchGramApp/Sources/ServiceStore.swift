@@ -66,7 +66,7 @@ final class ServiceStore {
   var news: [Entry] { recent.filter { cleared?.hides($0) != true } }
   var running: [Entry] { recent.filter { $0.outcome == .running } }
 
-  init(settings: UserDefaults = .standard, ownerPasses: @escaping (String) async throws -> Bool = OwnerCheck.pass) {
+  init(settings: UserDefaults = .standard, ownerPasses: @escaping (String) async throws -> Bool = StitchOwnerCheck.pass) {
     self.settings = settings
     self.ownerPasses = ownerPasses
     photos.read = { [weak self] account, peer in
@@ -104,8 +104,15 @@ final class ServiceStore {
         let profile = self.reloadProfile()
         do {
           guard let profile else { throw ServiceProblem.noProfile }
-          try await StitchSnapshotClient(transport: profile.transport(self.session)).watchActivity { snapshot in
-            await self.receive(snapshot.overview, History.merge(snapshot.entries, into: snapshot.changes))
+          let client = StitchClient(transport: profile.transport(self.session))
+          // The client opens a broken feed again on its own, and it knows only the address and the key that it began with.
+          following: for try await live in client.live.followWatch(apply: { $0 = $1 }) {
+            switch live {
+            case .current(let snapshot): self.receive(snapshot.overview, History.merge(snapshot.entries, into: snapshot.changes))
+            case .stale:
+              self.lose(.unreachable)
+              if self.reloadProfile() != profile { break following }
+            }
           }
         } catch {
           guard !Task.isCancelled else { return }

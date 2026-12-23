@@ -1,9 +1,19 @@
-export { archiveChannel } from './archive/service';
-export { refreshArchive } from './archive/refresh';
-export { telegramSource } from './archive/telegram';
-export { verifyArchive } from './archive/view';
+export type {
+  ArchiveInput,
+  ArchiveRecord,
+  ArchiveSource,
+  Checkpoint,
+  SourceMessage,
+} from '@stitchgram/shared/archive';
+export {
+  archiveInputSchema,
+  checkpointSchema,
+  recordSchema,
+} from '@stitchgram/shared/archive';
 export { archiveComments } from './archive/comments';
-export { transcribeArchive } from './archive/transcribe';
+export { refreshArchive } from './archive/refresh';
+export { archiveChannel } from './archive/service';
 export { ArchiveStore } from './archive/store';
-export { archiveInputSchema, checkpointSchema, recordSchema } from '@stitchgram/shared/archive';
-export type { ArchiveInput, ArchiveSource, ArchiveRecord, SourceMessage, Checkpoint } from '@stitchgram/shared/archive';
+export { telegramSource } from './archive/telegram';
+export { transcribeArchive } from './archive/transcribe';
+export { verifyArchive } from './archive/view';

@@ -179,8 +179,8 @@ enum Checks {
 
   static func problems() {
     expect(ServiceProblem(StitchClientError.http(status: 401)) == .denied, "401 is a key problem")
-    expect(ServiceProblem(StitchSnapshotEnded(httpStatus: 404, closeCode: nil)) == .outdated, "404 is an old service")
-    expect(ServiceProblem(StitchSnapshotEnded(httpStatus: 101, closeCode: 1001)) == .unreachable, "a closed feed is a stopped service")
+    expect(ServiceProblem(StitchClientError.http(status: 404)) == .outdated, "404 is an old service")
+    expect(ServiceProblem(StitchClientError.interrupted("closed")) == .unreachable, "a closed feed is a stopped service")
     expect(ServiceProblem(URLError(.cannotConnectToHost)) == .unreachable, "a refused connection is a stopped service")
   }
 
@@ -416,9 +416,30 @@ enum Checks {
     history.reveal(1)
     for _ in 0..<40 where history.loading { try await Task.sleep(for: .milliseconds(50)) }
     expect(history.scope == nil && history.selected?.id == 1, "a link shows its record outside the current filter")
+    try await reconnecting(settings)
     try await window(store)
     quitting(store)
     try await management(store, owner)
+  }
+
+  /// The service can get another port or another key while it is away. The app finds it without a restart.
+  @MainActor static func reconnecting(_ settings: UserDefaults) async throws {
+    let file = Profile.folder.appending(path: "local.json")
+    let saved = try Data(contentsOf: file)
+    defer { try? saved.write(to: file) }
+    let wrong: [(String, String, ServiceProblem)] = [("url", "http://127.0.0.1:1", .unreachable), ("token", "old-key", .denied)]
+    for (field, value, problem) in wrong {
+      var fields = try JSONSerialization.jsonObject(with: saved) as? [String: Any] ?? [:]
+      fields[field] = value
+      try JSONSerialization.data(withJSONObject: fields).write(to: file)
+      let store = ServiceStore(settings: settings)
+      store.start()
+      for _ in 0..<100 where store.problem != problem { try await Task.sleep(for: .milliseconds(50)) }
+      expect(store.problem == problem && !store.connected, "a wrong \(field) is explained")
+      try saved.write(to: file)
+      for _ in 0..<120 where !store.connected { try await Task.sleep(for: .milliseconds(50)) }
+      expect(store.connected && store.problem == nil, "the app connects after the \(field) is corrected")
+    }
   }
 
   /// The owner said no, and nobody has to hear about it.
@@ -452,26 +473,27 @@ enum Checks {
   /// The user's Quit closes the window and keeps the menu bar item. Every other request ends the app.
   @MainActor static func quitting(_ store: ServiceStore) {
     let main = MainWindow(store: store)
-    let quitting = Quitting(leave: { main.close() })
-    for request in [Quitting.Request.menu, .event(sender: "com.apple.dock")] {
+    let app = StitchApp { _ in }
+    app.leave = { main.close() }
+    for request in [StitchApp.QuitRequest.menu, .event(sender: "com.apple.dock")] {
       let window = main.prepare()
       window.beginSheet(NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: .titled, backing: .buffered, defer: true))
-      expect(quitting.reply(to: request) == .terminateCancel, "\(request) keeps the app")
+      expect(app.reply(to: request) == .terminateCancel, "\(request) keeps the app")
       expect(main.window == nil && window.sheets.isEmpty, "\(request) closes the window and its sheet")
-      expect(quitting.reply(to: request) == .terminateCancel, "\(request) without a window keeps the app")
+      expect(app.reply(to: request) == .terminateCancel, "\(request) without a window keeps the app")
     }
     for sender in ["com.apple.loginwindow", "com.apple.osascript", nil] {
-      expect(quitting.reply(to: .event(sender: sender)) == .terminateNow, "a request from \(sender ?? "nobody") ends the app")
+      expect(app.reply(to: .event(sender: sender)) == .terminateNow, "a request from \(sender ?? "nobody") ends the app")
     }
-    let item = quitting.options().submenu?.items.first
-    expect(item?.title == "Quit Completely" && item?.target === quitting, "Quit Completely is in the options")
+    let item = app.quitItems(windowIsOpen: false).first?.submenu?.items.first
+    expect(item?.title == "Quit Completely" && item?.target === app, "Quit Completely is in the options")
   }
 
   static func panel() {
     let screen = CGRect(x: 0, y: 0, width: 1440, height: 870)
-    let frame = MenuPanelGeometry.frame(contentSize: CGSize(width: 372, height: 2000),
-                                        anchor: CGRect(x: 1400, y: 875, width: 24, height: 24), visibleFrame: screen)
-    expect(frame.maxX <= screen.maxX - MenuPanelGeometry.screenMargin, "the panel stays on the screen")
-    expect(frame.minY >= screen.minY + MenuPanelGeometry.bottomMargin, "a tall panel stays above the bottom edge")
+    let layout = StitchMenuPanelLayout(width: PanelView.width)
+    let frame = layout.frame(contentHeight: 2000, anchor: CGRect(x: 1400, y: 875, width: 24, height: 24), visibleFrame: screen)
+    expect(frame.maxX <= screen.maxX - layout.sideMargin, "the panel stays on the screen")
+    expect(frame.minY >= screen.minY + layout.bottomMargin, "a tall panel stays above the bottom edge")
   }
 }

@@ -228,7 +228,7 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearchF
 
   // MARK: Menu
 
-  func menu(quitOptions: NSMenuItem) -> NSMenu {
+  func menu(quitItems: [NSMenuItem]) -> NSMenu {
     let bar = NSMenu()
     func group(_ title: String) -> NSMenu {
       let menu = NSMenu(title: title)
@@ -239,8 +239,7 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearchF
     app.addItem(withTitle: "About \(AppIdentity.name)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
     app.addItem(.separator())
     app.addItem(withTitle: "Hide \(AppIdentity.name)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-    app.addItem(withTitle: "Quit \(AppIdentity.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    app.addItem(quitOptions)
+    quitItems.forEach(app.addItem)
     let edit = group("Edit")
     edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
     edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")

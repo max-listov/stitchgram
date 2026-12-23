@@ -20,7 +20,7 @@ bun run sdk:verify
 bun run app:check   # macOS only
 ```
 
-`bun run gate` runs DevKit quality checks and the full sequence above. `bun run sdk:pack` writes a verified archive of the SDK and its checksum to `dist/sdk/`.
+`bun run gate` runs DevKit quality checks and the full sequence above. The quality checks refuse code that is not formatted or breaks a lint rule: `bunx biome check --write .` formats the tree and applies the safe fixes. `bun run sdk:pack` writes a verified archive of the SDK and its checksum to `dist/sdk/`.
 
 For [local SDK development](../architecture/sdk.md#try-a-local-build), run `bun run dev:sdk` and check freshness and integrity with `bun run dev:sdk:status`.
 

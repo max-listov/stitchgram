@@ -1,6 +1,6 @@
 name: Something does not work
 description: Tell us what happened and what you expected.
-labels: [bug]
+labels: [ bug ]
 body:
   - type: markdown
     attributes:

@@ -1,11 +1,11 @@
 import AppKit
-import Carbon
 
+/// Joins the windows, the menu bar item and the service. StitchApp owns the start, the Dock icon and the ways out.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class GramApp {
+  private let app: StitchApp
   private let store = ServiceStore()
   private lazy var window = MainWindow(store: store)
-  private lazy var quitting = Quitting(leave: { [weak self] in self?.window.close() })
   private lazy var signIn = SignInWindow(
     onClose: { [weak self] in self?.store.connect() }, openAccess: { [weak self] in
       self?.store.choose($0)
@@ -13,59 +13,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     })
   private var status: StatusBar?
   /// The first window waits for the first answer of the service, because a new Mac needs the sign-in instead.
+  private var answered = false
   private var opensWindow = false
 
-  func applicationDidFinishLaunching(_ notification: Notification) {
-    NSApp.mainMenu = window.menu(quitOptions: quitting.options())
+  init(_ app: StitchApp) {
+    self.app = app
+    app.leave = { [weak self] in
+      self?.window.close()
+      self?.signIn.close()
+    }
+    app.open = { [weak self] in self?.openByUser() }
+    NSApp.mainMenu = window.menu(quitItems: app.quitItems(windowIsOpen: true))
     status = StatusBar(store: store, open: { [weak self] section, entry in
       self?.open(section, entry: entry)
-    }, quitItems: { [weak self] in self?.quitItems() ?? [] })
-    store.onChange = { [weak self] in
-      guard let self else { return }
-      status?.update()
-      window.follow()
-      store.notifier.follow(store)
-      if opensWindow {
-        opensWindow = false
-        open()
-      }
-    }
+    }, quitItems: { [weak self] in
+      guard let self else { return [] }
+      return app.quitItems(windowIsOpen: window.window != nil || signIn.isOpen)
+    })
+    store.onChange = { [weak self] in self?.follow() }
     store.notifier.start(open: { [weak self] section, entry in self?.open(section, entry: entry) })
     store.openSignIn = { [weak self] in self?.signIn.show($0) }
-    opensWindow = !Self.startedAtLogin && !CommandLine.arguments.contains("--menu-only")
     store.start()
+  }
+
+  private func follow() {
+    status?.update()
+    window.follow()
+    store.notifier.follow(store)
+    answered = true
+    guard opensWindow else { return }
+    opensWindow = false
+    open()
+  }
+
+  /// The start and a click on the app in the Dock or the Finder.
+  private func openByUser() {
+    if answered { open() } else { opensWindow = !CommandLine.arguments.contains("--menu-only") }
   }
 
   private func open(_ section: Section? = nil, entry: Int64? = nil) {
     if signIn.isOpen || store.needsSetup { signIn.show(.setup) } else { window.show(section, entry: entry) }
-  }
-
-  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-    open()
-    return true
-  }
-
-  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    quitting.reply(to: .current)
-  }
-
-  func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
-    let menu = NSMenu()
-    menu.addItem(quitting.options())
-    return menu
-  }
-
-  /// Without a window there is nothing for the plain Quit to close.
-  private func quitItems() -> [NSMenuItem] {
-    let quit = NSMenuItem(title: "Quit \(AppIdentity.name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    return (window.window == nil ? [] : [quit]) + [quitting.options()]
-  }
-
-  func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
-
-  private static var startedAtLogin: Bool {
-    NSAppleEventManager.shared().currentAppleEvent?
-      .paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == keyAELaunchedAsLogInItem
   }
 }
 
@@ -73,11 +60,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 enum AppMain {
   @MainActor static func main() {
-    let app = NSApplication.shared
-    app.setActivationPolicy(.accessory)
-    let delegate = AppDelegate()
-    app.delegate = delegate
-    withExtendedLifetime(delegate) { app.run() }
+    var gram: GramApp?
+    StitchApp.run { gram = GramApp($0) }
+    withExtendedLifetime(gram) {}
   }
 }
 #endif

@@ -165,9 +165,7 @@ import SwiftUI
 
   /// The panel keeps the keyboard while the main window stays the main one, as in the app.
   func panel(_ store: ServiceStore, x: CGFloat, y: CGFloat) -> CGRect {
-    let state = PanelState()
-    state.isOpen = true
-    let content = PanelView(store: store, state: state, open: { _, _ in })
+    let content = PanelView(store: store, open: { _, _ in })
     let size = NSHostingView(rootView: content).fittingSize
     let window = place(content, x: x, y: y, width: size.width, height: size.height)
     window.hasShadow = true

@@ -38,9 +38,6 @@ enum ServiceProblem: Error, Equatable {
   init(_ error: any Error) {
     switch error {
     case let problem as ServiceProblem: self = problem
-    case let ended as StitchSnapshotEnded:
-      // A feed that had opened and then closed is a stopped service.
-      if let status = ended.httpStatus, status != 101 { self.init(status: status) } else { self = .unreachable }
     case StitchClientError.server(let refusal):
       if let status = refusal.status { self.init(status: status, message: refusal.message) } else { self = .other(refusal.message) }
     case StitchClientError.http(let status): self.init(status: status)

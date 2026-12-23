@@ -1,0 +1,44 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "extends": ["stitchdevkit/quality/biome", "./.devkit/plugins/restricted-imports.json"],
+  "files": {
+    "includes": [
+      "**",
+      "!!node_modules",
+      "!!dist",
+      "!!**/.stitchkit",
+      "!!macos/.build.noindex"
+    ]
+  },
+  "overrides": [
+    {
+      "includes": [
+        "packages/core/src/index.ts",
+        "packages/shared/src/index.ts",
+        "packages/shared/src/schemas/telegram.ts"
+      ],
+      "linter": {
+        "rules": {
+          "performance": {
+            "noBarrelFile": "off"
+          }
+        }
+      }
+    }
+  ],
+  "plugins": [
+    "./.devkit/plugins/no-native-inline-style.grit",
+    "./.devkit/plugins/no-raw-ui-primitives.grit",
+    "./.devkit/plugins/stitchkit-consumer-contract.grit",
+    "./node_modules/stitchdevkit/quality/plugins/no-domain-empty-default.grit",
+    "./node_modules/stitchdevkit/quality/plugins/no-inline-contract-schema.grit",
+    "./node_modules/stitchdevkit/quality/plugins/no-mkdir-mode.grit",
+    "./node_modules/stitchdevkit/quality/plugins/no-shadowed-global-process.grit",
+    "./node_modules/stitchdevkit/quality/plugins/no-sparkles.grit",
+    "./node_modules/stitchdevkit/quality/plugins/no-unapproved-dynamic-import.grit",
+    "./node_modules/stitchdevkit/quality/plugins/no-useless-type-alias.grit",
+    "./node_modules/stitchdevkit/quality/plugins/no-write-file-mode.grit",
+    "./node_modules/stitchdevkit/quality/plugins/require-query-invalidation-reason.grit",
+    "./node_modules/stitchdevkit/quality/plugins/no-type-assertions.grit"
+  ]
+}

@@ -38,7 +38,8 @@
     "service:uninstall": "bun run --cwd packages/core service:uninstall"
   },
   "devDependencies": {
-    "stitchdevkit": "0.327.0",
+    "@biomejs/biome": "2.6.12",
+    "stitchdevkit": "0.328.0",
     "typescript": "^7.1.2"
   },
   "packageManager": "bun@1.4.5"

@@ -6,7 +6,6 @@ struct PanelView: View {
   private static let rows = 8
 
   let store: ServiceStore
-  let state: PanelState
   let open: (Section?, Int64?) -> Void
   @AppStorage("panel.changesOnly") private var changesOnly = false
 
@@ -90,12 +89,11 @@ struct PanelView: View {
         Text(changesOnly ? "No new changes" : store.cleared == nil ? "Nothing yet. New calls appear here at once." : "Nothing new. Activity has every record.")
           .font(.callout).foregroundStyle(.secondary)
           .frame(maxWidth: .infinity, minHeight: 64)
-      } else if state.isOpen {
+      } else {
+        // The panel's content exists only while the panel is open, so the clock stops with it.
         TimelineView(.periodic(from: .now, by: 30)) { context in
           rows(now: context.date)
         }
-      } else {
-        rows(now: .now)
       }
     }
     .padding(.bottom, 8)

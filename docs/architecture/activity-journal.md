@@ -65,4 +65,4 @@ All journal operations require the operator key. A chat key and a bot grant cann
 
 `POST /activity/peers` finds a person, a bot or a chat in the account's list by name, username or ID. With `lookUp: true` it also asks Telegram for an exact username that the list does not have. These reads are not recorded either.
 
-Authorized clients can subscribe to `/ws/activity`. The [live contract](../../packages/shared/src/activity-live.ts) sends the overview, the newest calls and the newest changes after each change.
+`GET /activityLive/watch` keeps a client up to date. The [live contract](../../packages/shared/src/activity-live.ts) is a StitchKit live feed: it sends the overview, the newest calls and the newest changes at once and again after each change. A slow reader gets the last state and not every one between. The feed is not part of the SDK.

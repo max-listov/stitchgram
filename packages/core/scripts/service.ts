@@ -1,42 +1,51 @@
-import { serviceManager } from "../src/host/manager";
-import { verifyLinuxService } from "../src/linux/systemd";
-import { stateRoot } from "../src/core/paths";
-import { accountSessions } from "../src/core/session";
-import { signedInAccounts } from "../src/operator/setup";
-import { verifyLiveMacService } from "../src/macos/verify-live";
+import { stateRoot } from '../src/core/paths';
+import { accountSessions } from '../src/core/session';
+import { serviceManager } from '../src/host/manager';
+import { verifyLinuxService } from '../src/linux/systemd';
+import { verifyLiveMacService } from '../src/macos/verify-live';
+import { signedInAccounts } from '../src/operator/setup';
 
 /** Manages the service of this checkout. An installed program has the same actions in `stitchgram service`. */
 const [command, ...rest] = process.argv.slice(2);
 const flags = new Set(rest);
 
 function optionValue(name: string): string | undefined {
-	const index = rest.indexOf(name);
-	if (index < 0) return undefined;
-	const value = rest[index + 1];
-	if (!value || value.startsWith("--")) throw new Error(`${name} requires a value`);
-	return value;
+  const index = rest.indexOf(name);
+  if (index < 0) return undefined;
+  const value = rest[index + 1];
+  if (!value || value.startsWith('--')) throw new Error(`${name} requires a value`);
+  return value;
 }
 
 const manager = serviceManager();
 const commands: Record<string, () => Promise<object>> = {
-	install: () => {
-		const identity = optionValue("--identity");
-		return manager.install({ force: flags.has("--force"), ...(identity ? { identity } : {}) });
-	},
-	restart: () => manager.restart(),
-	stop: () => manager.stop(),
-	status: () => manager.status(),
-	verify: () => (process.platform === "darwin" ? verifyLiveMacService({ loginItem: flags.has("--login-item") }) : verifyLinuxService()),
-	// The session of these accounts still works. `bun run cli logout` ends it.
-	uninstall: async () => ({ ...(await manager.uninstall({ removeApp: flags.has("--remove-app") })), signedIn: await signedInAccounts(stateRoot, accountSessions(stateRoot)) }),
+  install: () => {
+    const identity = optionValue('--identity');
+    return manager.install({
+      force: flags.has('--force'),
+      ...(identity ? { identity } : {}),
+    });
+  },
+  restart: () => manager.restart(),
+  stop: () => manager.stop(),
+  status: () => manager.status(),
+  verify: () =>
+    process.platform === 'darwin'
+      ? verifyLiveMacService({ loginItem: flags.has('--login-item') })
+      : verifyLinuxService(),
+  // The session of these accounts still works. `bun run cli logout` ends it.
+  uninstall: async () => ({
+    ...(await manager.uninstall({ removeApp: flags.has('--remove-app') })),
+    signedIn: await signedInAccounts(stateRoot, accountSessions(stateRoot)),
+  }),
 };
 const run = command ? commands[command] : undefined;
 if (!run) {
-	console.error(
-		`Usage: service <${Object.keys(commands).join("|")}>${process.platform === "darwin" ? " [--force] [--identity <sha1|name>] [--remove-app] [--login-item]" : ""}`,
-	);
-	process.exit(2);
+  console.error(
+    `Usage: service <${Object.keys(commands).join('|')}>${process.platform === 'darwin' ? ' [--force] [--identity <sha1|name>] [--remove-app] [--login-item]' : ''}`,
+  );
+  process.exit(2);
 }
 const result = await run();
 console.log(JSON.stringify(result, null, 2));
-if ("ok" in result && !result.ok) process.exitCode = 1;
+if ('ok' in result && !result.ok) process.exitCode = 1;

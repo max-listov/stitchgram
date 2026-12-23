@@ -41,9 +41,8 @@ enum AppIdentity {
 @MainActor
 enum DockPresence {
   static func show() {
-    NSApp.setActivationPolicy(.regular)
+    StitchApp.showInDock()
     if AppIdentity.isDevelopment { NSApp.dockTile.badgeLabel = "DEV" }
-    NSApp.activate()
   }
-  static func hide() { NSApp.setActivationPolicy(.accessory) }
+  static func hide() { StitchApp.hideInDock() }
 }

@@ -15,6 +15,7 @@ final class SignInWindow: NSObject, NSWindowDelegate {
     self.openAccess = openAccess
   }
   var isOpen: Bool { window != nil }
+  func close() { window?.close() }
 
   func show(_ purpose: SignIn.Purpose) {
     if window == nil {

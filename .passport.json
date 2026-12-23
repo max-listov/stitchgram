@@ -12,8 +12,14 @@
   },
   "rules": {
     "scan": {
-      "roots": ["packages/core/src", "packages/core/scripts", "packages/shared/src", "packages/shared/scripts"]
-    }
+      "roots": [
+        "packages/core/src",
+        "packages/core/scripts",
+        "packages/shared/src",
+        "packages/shared/scripts"
+      ]
+    },
+    "biomeProfile": "strict"
   },
   "layout": {
     "backlogRoots": []

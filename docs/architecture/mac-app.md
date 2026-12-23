@@ -23,7 +23,7 @@ stitchgram app status
 stitchgram app uninstall          # the service, profiles and journal stay
 ```
 
-From a checkout, `bun run app:install` builds and installs in one step, and `bun run build:cli -- --with-app` builds a program with the app inside. Both need Swift and a Developer ID identity. The app goes to `~/Applications/StitchGram.app` and needs macOS 14 or later on Apple silicon. The installer checks the signature before it replaces a running version. It refuses to replace another product at that path.
+From a checkout, `bun run app:install` builds and installs in one step, and `bun run build:cli -- --with-app` builds a program with the app inside. Both need Swift and a Developer ID identity. The app goes to `~/Applications/StitchGram.app` and needs macOS 14 or later on Apple silicon. The installer accepts only an app with the developer signature of the program that installs it, and checks this before the running version quits. It refuses to replace another product at that path.
 
 The archive is signed and not notarized. The CLI installs it without a warning. For a copy that people download in a browser, notarize it first.
 
@@ -43,7 +43,7 @@ The header has the account's name, username and ID. A click on the username or t
 
 ## Close and quit
 
-**Quit** keeps the app in the menu bar. It works the same from the Dock, from the app menu and with ⌘Q: the window closes and the Dock icon goes away.
+**Quit** keeps the app in the menu bar. It works the same from the Dock, from the app menu and with ⌘Q: the window closes and the Dock icon goes away. It also ends a sign-in that is still open.
 
 **Quit Options ▸ Quit Completely** (⌥⌘Q) ends the app. It is in the Dock menu, in the app menu and in the menu of the menu bar item (right click). Logout, restart, an update and an AppleScript request also end the app.
 
@@ -123,7 +123,7 @@ A record links to all activity of its caller, to all activity in its chat, and t
 
 ## Source
 
-The app is [Swift](../../macos/StitchGramApp/Sources) on AppKit and SwiftUI, without a web view and without packages. The build [generates its network client](../../packages/core/src/macos/app/swift-client.ts) from the Zod contracts, so a contract change that breaks the app fails the build. An outcome that a newer service adds is shown as unknown instead of failing the list.
+The app is [Swift](../../macos/StitchGramApp/Sources) on AppKit and SwiftUI, without a web view. The menu bar panel and the two ways to quit come from `stitchkit-macos`, which other menu bar apps share. The build [generates its network client](../../packages/core/src/macos/app/swift-client.ts) from the Zod contracts, so a contract change that breaks the app fails the build. An outcome that a newer service adds is shown as unknown instead of failing the list.
 
 ```sh
 bun run app:check     # app logic and its requests to the fixture service
@@ -136,4 +136,4 @@ bun run --cwd packages/core app:snapshot "$OUTPUT_DIR" --screen
 
 Without `--screen`, the snapshots are for layout checks only. They have no glass, shadows or accent colors. With `--screen`, the command makes the four pictures of the README. It covers a part of the main screen for a few seconds and photographs the live windows over a backdrop. It waits until nobody types and no other program keeps a small window over the scene. It takes the keyboard for a moment and gives it back. The terminal needs the Screen Recording permission.
 
-The window's views and history exist only while it is open. The panel and the window share one connection. When the service stops, the app keeps the last list, shows the state and reconnects.
+The views of the window and the panel exist only while they are open. The history goes with the window. The panel and the window share one connection. When the service stops, the app keeps the last list, shows the state and reconnects.

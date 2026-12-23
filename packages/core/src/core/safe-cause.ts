@@ -1,4 +1,4 @@
-import { FloodWaitError, RPCError } from "teleproto/errors";
+import { FloodWaitError, RPCError } from 'teleproto/errors';
 
 /** Codes of the service, of Telegram and of the system are written like this. Chat text is not. */
 const CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
@@ -7,11 +7,13 @@ const CLASS = /^[A-Za-z_$][\w$]{0,63}$/;
 const DEPTH = 5;
 
 const classOf = (error: Error) =>
-  [error.constructor.name, error.name].find((name) => CLASS.test(name) && name !== "Error" && name !== "DOMException") ?? "Error";
+  [error.constructor.name, error.name].find(
+    (name) => CLASS.test(name) && name !== 'Error' && name !== 'DOMException',
+  ) ?? 'Error';
 
 /** Where an error without a code began. The text of the error comes before its frames, so it is cut off first. */
 function placeOf(error: Error): string[] {
-  const { stack = "", message } = error;
+  const { stack = '', message } = error;
   const frames = stack.slice(stack.indexOf(message) + message.length);
   const place = /^\s+at .*?([\w.-]{1,64}:\d+)(?::\d+)?\)?$/m.exec(frames)?.[1];
   return place ? [`at ${place}`] : [];
@@ -19,17 +21,19 @@ function placeOf(error: Error): string[] {
 
 function describe(error: unknown): string {
   if (!(error instanceof Error)) return `not an error: ${typeof error}`;
-  const status: unknown = Reflect.get(error, "status");
-  const code: unknown = Reflect.get(error, "code");
+  const status: unknown = Reflect.get(error, 'status');
+  const code: unknown = Reflect.get(error, 'code');
   const codes = [code, error instanceof RPCError ? error.errorMessage : undefined];
-  const known = codes.some((value) => typeof value === "string" && CODE.test(value)) || typeof code === "number";
+  const known =
+    codes.some((value) => typeof value === 'string' && CODE.test(value)) ||
+    typeof code === 'number';
   return [
     classOf(error),
-    ...[status, code].filter((value) => typeof value === "number"),
-    ...codes.filter((value) => typeof value === "string" && CODE.test(value)),
+    ...[status, code].filter((value) => typeof value === 'number'),
+    ...codes.filter((value) => typeof value === 'string' && CODE.test(value)),
     ...(error instanceof FloodWaitError ? [`${error.seconds}s`] : []),
     ...(known ? [] : placeOf(error)),
-  ].join(" ");
+  ].join(' ');
 }
 
 /**
@@ -39,9 +43,16 @@ function describe(error: unknown): string {
  */
 export function safeCause(error: unknown): string {
   const causes: string[] = [];
-  for (let next = error; next !== undefined && next !== null && causes.length < DEPTH; next = next instanceof Error ? next.cause : undefined) {
-    const inside = next instanceof AggregateError ? ` [${next.errors.slice(0, DEPTH).map(describe).join(", ")}]` : "";
+  for (
+    let next = error;
+    next !== undefined && next !== null && causes.length < DEPTH;
+    next = next instanceof Error ? next.cause : undefined
+  ) {
+    const inside =
+      next instanceof AggregateError
+        ? ` [${next.errors.slice(0, DEPTH).map(describe).join(', ')}]`
+        : '';
     causes.push(describe(next) + inside);
   }
-  return causes.join(" < ") || "unknown";
+  return causes.join(' < ') || 'unknown';
 }

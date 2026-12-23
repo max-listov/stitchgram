@@ -1,6 +1,6 @@
 name: Idea
 description: Something that StitchGram could do for you.
-labels: [enhancement]
+labels: [ enhancement ]
 body:
   - type: textarea
     id: need

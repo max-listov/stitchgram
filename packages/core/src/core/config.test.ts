@@ -6,7 +6,11 @@ import { repositoryRoot } from './paths';
 
 const configModule = join(repositoryRoot, 'packages/core/src/core/config.ts');
 
-async function runIsolated(script: string, cwd: string, env: Record<string, string> = {}) {
+async function runIsolated(
+  script: string,
+  cwd: string,
+  env: Record<string, string> = {},
+) {
   const child = Bun.spawn(['bun', '--eval', script], {
     cwd,
     env: { PATH: Bun.env.PATH ?? '', HOME: Bun.env.HOME ?? '', ...env },

@@ -1,5 +1,5 @@
-import { writeFileAtomicSync } from "stitchkit/files";
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync } from 'node:fs';
+import { writeFileAtomicSync } from 'stitchkit/files';
 
 export type AllowedPeer = { id: number; note: string };
 
@@ -9,7 +9,7 @@ export type WatchConfig = {
   /** Recipient address in machine:session format. */
   wakeTarget: string;
   /** Choose direct messages only or include groups and channels. */
-  wakeOn: "private" | "all";
+  wakeOn: 'private' | 'all';
   /** ISO timestamp when the active window closes. */
   until: string;
   /** Peers eligible for replies. */
@@ -22,8 +22,8 @@ export type WatchConfig = {
 
 const DEFAULTS: WatchConfig = {
   enabled: false,
-  wakeTarget: "",
-  wakeOn: "private",
+  wakeTarget: '',
+  wakeOn: 'private',
   until: new Date(0).toISOString(),
   replyAllowlist: [],
   replyGuard: true,
@@ -37,8 +37,11 @@ export interface RecipientList {
 /** The people one account may write to. Without the file, the list is empty and the guard is on. */
 export function recipientList(file: string): RecipientList {
   return {
-    load: () => existsSync(file) ? { ...DEFAULTS, ...JSON.parse(readFileSync(file, "utf8")) } : { ...DEFAULTS },
-    save: (cfg) => writeFileAtomicSync(file, JSON.stringify(cfg, null, 2) + "\n"),
+    load: () =>
+      existsSync(file)
+        ? { ...DEFAULTS, ...JSON.parse(readFileSync(file, 'utf8')) }
+        : { ...DEFAULTS },
+    save: (cfg) => writeFileAtomicSync(file, `${JSON.stringify(cfg, null, 2)}\n`),
   };
 }
 
@@ -54,7 +57,10 @@ export function withRecipient(cfg: WatchConfig, peer: AllowedPeer): WatchConfig 
 }
 
 export function withoutRecipient(cfg: WatchConfig, id: number): WatchConfig {
-  return { ...cfg, replyAllowlist: cfg.replyAllowlist.filter((peer) => String(peer.id) !== String(id)) };
+  return {
+    ...cfg,
+    replyAllowlist: cfg.replyAllowlist.filter((peer) => String(peer.id) !== String(id)),
+  };
 }
 
 export function replyAllowed(cfg: WatchConfig, peerId: number | string): boolean {
