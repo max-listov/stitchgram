@@ -142,7 +142,7 @@ jobs:
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
 
   sdk:
-    # Off until the npm organization exists and trusts this workflow: set the variable NPM_SDK to true.
+    # npm trusts this workflow with this environment. The variable NPM_SDK switches the step off.
     if: github.ref_type == 'tag' && vars.NPM_SDK == 'true'
     needs: publish
     runs-on: ubuntu-24.04

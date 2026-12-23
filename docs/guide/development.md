@@ -3,7 +3,7 @@ title: Development
 description: Run the checks, try a local SDK build and update the dependencies.
 status: active
 created: 2026-12-22 17:11 +04:00
-updated: 2026-12-23 09:28 +04:00
+updated: 2026-12-23 10:48 +04:00
 type: guide
 ---
 
@@ -48,7 +48,7 @@ A tag `v<version>` starts the [release workflow](../../.github/workflows/release
 3. A separate job without a build signs the checksums. Only this job has the key of the releases.
 4. The signed files are installed on four clean systems.
 5. The release is published.
-6. The SDK of the release goes to npm, if this step is switched on.
+6. The SDK of the release goes to npm, if its version is new.
 
 Started by hand, the workflow does the first four steps and publishes nothing.
 
@@ -63,14 +63,9 @@ Keep each secret in its environment and not in the repository, and allow only `m
 
 ### Publish the SDK to npm
 
-npm trusts the workflow itself, so there is no npm token in the repository. The owner of the npm organization prepares this once:
+The last step of the workflow publishes [the signed archive of the release](../../packages/core/scripts/publish-sdk.ts) as `@stitchgram/sdk`. A version that npm already has with the same contents is skipped. After a change of the SDK or its README, raise `sdk.version` in the [shared manifest](../../packages/shared/package.json).
 
-1. Create the organization `stitchgram` on npm.
-2. Publish the first version by hand from the archive of a release: `npm publish stitchgram-sdk-<version>.tgz`.
-3. In the settings of the package, add a trusted publisher: repository `max-listov/stitchgram`, workflow `release.yml`, environment `npm`, with the action `npm publish` allowed.
-4. In the GitHub repository, create the environment `npm` for tags `v*`, and set the variable `NPM_SDK` to `true`.
-
-After that, each release publishes [its own signed archive](../../packages/core/scripts/publish-sdk.ts). A version that npm already has with the same contents is skipped.
+There is no npm token. The package on npm trusts the repository, the workflow `release.yml` and the environment `npm`, which accepts only tags `v*`. The variable `NPM_SDK` switches the step off when it is not `true`.
 
 ### Change the key
 

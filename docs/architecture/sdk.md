@@ -3,7 +3,7 @@ title: StitchGram TypeScript SDK
 description: Install the client, choose the credential for a job and reconcile uncertain bot actions.
 status: active
 created: 2026-12-12 12:13 +04:00
-updated: 2026-12-23 09:28 +04:00
+updated: 2026-12-23 10:48 +04:00
 type: architecture
 ---
 
@@ -13,15 +13,17 @@ type: architecture
 
 ## Install
 
-Each [release](https://github.com/max-listov/stitchgram/releases/latest) has the package as `stitchgram-sdk-<version>.tgz`. Install it by its address, together with its two peers.
+Install the package with its two peers.
+
+```sh
+bun add @stitchgram/sdk stitchkit zod   # or: npm install
+```
+
+Each [release](https://github.com/max-listov/stitchgram/releases/latest) has the same archive as `stitchgram-sdk-<version>.tgz`, covered by the signed `SHA256SUMS`. To install it without npm, give its address in place of the name.
 
 ```sh
 bun add https://github.com/max-listov/stitchgram/releases/download/v<release>/stitchgram-sdk-<version>.tgz stitchkit zod
 ```
-
-`npm install` accepts the same address. The lockfile keeps the digest of the archive, so a changed file is refused later. To check the signature too, compare the archive with the signed `SHA256SUMS` of the release.
-
-The release workflow can also publish the same archive to npm as `@stitchgram/sdk`. It is [switched off](../guide/development.md#publish-the-sdk-to-npm) until the npm organization exists.
 
 The SDK has its own version, which changes only with its contents. The description of the product in `@stitchgram/sdk/product` has the public keys of the release that it came with. An older SDK can refuse a release that a newer key signed.
 
