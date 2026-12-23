@@ -1,0 +1,38 @@
+{
+  "name": "@stitchgram/shared",
+  "sdk": {
+    "version": "0.7.2",
+    "peerDependencies": {
+      "stitchkit": ">=0.147.0 <0.150.0",
+      "zod": "^4.6.7"
+    }
+  },
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./archive": "./src/schemas/archive.ts",
+    "./product": "./src/product.ts",
+    "./sdk": "./src/sdk.ts",
+    "./testing": "./src/testing.ts",
+    "./telegram": "./src/schemas/telegram.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "bun test",
+    "sdk:pack": "bun scripts/package-sdk.ts",
+    "sdk:verify": "bun scripts/package-sdk.ts --verify",
+    "dev:sdk": "bun scripts/dev-sdk.ts",
+    "dev:sdk:status": "bun scripts/dev-sdk.ts --status"
+  },
+  "dependencies": {
+    "stitchkit": "^0.149.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}

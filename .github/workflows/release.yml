@@ -1,0 +1,142 @@
+# A tag builds, signs, tries and publishes a release. A run by hand does the same without the publication.
+# The key of the releases is only in the job `seal`, which compiles nothing.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag equals the version of the program
+        if: github.ref_type == 'tag'
+        run: grep -qxF "export const stitchGramVersion = \"${GITHUB_REF_NAME#v}\";" packages/core/src/core/version.ts
+
+  verify:
+    needs: version
+    uses: ./.github/workflows/verify.yml
+
+  build:
+    needs: version
+    runs-on: xcode-27
+    timeout-minutes: 90
+    environment: release-build
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: brew install librsvg
+      - name: Import the signing identity
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+        run: sh scripts/ci/signing-identity.sh
+      - name: Build, sign and notarize
+        env:
+          STITCHGRAM_NOTARY_KEY: ${{ runner.temp }}/notary.p8
+          STITCHGRAM_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          STITCHGRAM_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        run: bun run build:release
+      - name: Forget the signing identity
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
+          rm -f "$RUNNER_TEMP/notary.p8"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: built
+          path: dist/release/
+          if-no-files-found: error
+          retention-days: 3
+
+  seal:
+    needs: [verify, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: built
+          path: dist/release
+      - name: Sign the checksums
+        env:
+          STITCHGRAM_RELEASE_SIGNING_KEY: ${{ secrets.STITCHGRAM_RELEASE_SIGNING_KEY }}
+          STITCHGRAM_RELEASE_PREVIOUS_KEY: ${{ secrets.STITCHGRAM_RELEASE_PREVIOUS_KEY }}
+        run: bun run seal:release --complete
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sealed
+          path: dist/release/
+          if-no-files-found: error
+          retention-days: 7
+
+  try:
+    needs: seal
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [xcode-27, macos-26-intel, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sealed
+          path: sealed
+      - run: sh scripts/ci/try-release.sh sealed
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: try
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sealed
+          path: sealed
+      - name: Publish the files that were tried
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # An interrupted run continues its own draft. A published release never changes.
+          if state=$(gh release view "$GITHUB_REF_NAME" --json isDraft,targetCommitish --jq '"\(.isDraft) \(.targetCommitish)"' 2>/dev/null); then
+            [ "$state" = "true $GITHUB_SHA" ] || { echo "::error::$GITHUB_REF_NAME already exists: $state"; exit 1; }
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --target "$GITHUB_SHA" --draft --generate-notes --title "StitchGram ${GITHUB_REF_NAME#v}"
+          fi
+          gh release upload "$GITHUB_REF_NAME" --clobber sealed/*
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

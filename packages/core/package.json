@@ -1,0 +1,53 @@
+{
+  "name": "@stitchgram/core",
+  "module": "src/index.ts",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "start": "bun run src/server/index.ts",
+    "dev": "bun --hot src/server/index.ts",
+    "check": "bun run typecheck",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "check:foundation": "bun run scripts/check-foundation.ts",
+    "check:transports": "bun run build:cli && bun test ./scripts/check-remote-transports.ts",
+    "check:install": "bun run scripts/check-install.ts",
+    "cli": "bun run src/cli/index.ts",
+    "build:cli": "bun run scripts/build-cli.ts",
+    "build:release": "bun run scripts/build-release.ts",
+    "seal:release": "bun run scripts/seal-release.ts",
+    "app:check": "bun run scripts/app.ts check",
+    "app:snapshot": "bun run scripts/app.ts snapshot",
+    "app:dev": "bun run scripts/app.ts dev",
+    "app:build": "bun run scripts/app.ts build",
+    "app:install": "bun run scripts/app.ts install",
+    "setup": "bun run src/cli/index.ts setup",
+    "service:install": "bun run scripts/service.ts install",
+    "service:restart": "bun run scripts/service.ts restart",
+    "service:stop": "bun run scripts/service.ts stop",
+    "service:status": "bun run scripts/service.ts status",
+    "service:verify": "bun run scripts/service.ts verify",
+    "service:uninstall": "bun run scripts/service.ts uninstall"
+  },
+  "devDependencies": {
+    "@lobehub/icons-static-svg": "1.107.0",
+    "@resvg/resvg-js": "^2.6.2",
+    "@types/bun": "^1.5.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.6.0",
+    "@stitchgram/shared": "workspace:*",
+    "big-integer": "^1.6.52",
+    "stitchkit": "^0.149.0",
+    "teleproto": "1.237.0",
+    "uqr": "^0.1.3",
+    "zod": "^4.6.7"
+  },
+  "description": "StitchGram Telegram account service, archive library, CLI and MCP server.",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

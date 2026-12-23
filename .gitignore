@@ -1,0 +1,60 @@
+# dependencies (bun install)
+node_modules
+
+# output
+out
+dist
+*.tgz
+# A clone installs these packages from the repository
+!/vendor/**/*.tgz
+
+# code coverage
+coverage
+*.lcov
+
+# logs
+logs
+_.log
+report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
+
+# dotenv environment variable files
+.env
+.env.development.local
+.env.test.local
+.env.production.local
+.env.local
+
+# Telegram local auth session
+session.txt
+*.session
+
+# caches
+/.devkit/gate-attestation.json
+/.devkit/gate-attestation.json.lock
+.eslintcache
+.cache
+*.tsbuildinfo
+
+# IntelliJ based IDEs
+.idea
+
+# Finder (MacOS) folder config
+.DS_Store
+
+
+/.env
+/session.txt
+/session.*.txt
+/accounts.json
+
+# Private routing and peer settings
+watch.json
+watch.*.json
+events.json
+events.*.json
+
+# Local review material
+/generations/
+
+# macOS app builds
+/macos/.build.noindex/

@@ -1,0 +1,45 @@
+{
+  "name": "stitchgram",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "bun run --cwd packages/core dev",
+    "start": "bun run --cwd packages/core start",
+    "check": "bun run --cwd packages/shared check && bun run --cwd packages/core check",
+    "test": "bun run --cwd packages/shared test && bun run --cwd packages/core test",
+    "sdk:pack": "bun run --cwd packages/shared sdk:pack",
+    "sdk:verify": "bun run --cwd packages/shared sdk:verify",
+    "dev:sdk": "bun run --cwd packages/shared dev:sdk",
+    "dev:sdk:status": "bun run --cwd packages/shared dev:sdk:status",
+    "devkit:deps": "devkit deps upgrade",
+    "devkit:doctor": "devkit doctor .",
+    "devkit:verify": "devkit verify --gate .",
+    "devkit:update": "devkit consumer-update .",
+    "quality:check": "devkit quality check",
+    "gate": "bun run quality:check && bun run check && bun run test && bun run --cwd packages/core check:install && bun run --cwd packages/core check:transports && bun run sdk:verify",
+    "cli": "bun run --cwd packages/core cli",
+    "build:cli": "bun run --cwd packages/core build:cli",
+    "build:release": "bun run --cwd packages/core build:release",
+    "seal:release": "bun run --cwd packages/core seal:release",
+    "app:check": "bun run --cwd packages/core app:check",
+    "app:dev": "bun run --cwd packages/core app:dev",
+    "app:build": "bun run --cwd packages/core app:build",
+    "app:install": "bun run --cwd packages/core app:install",
+    "setup": "bun run --cwd packages/core setup",
+    "service:install": "bun run --cwd packages/core service:install",
+    "service:restart": "bun run --cwd packages/core service:restart",
+    "service:stop": "bun run --cwd packages/core service:stop",
+    "service:status": "bun run --cwd packages/core service:status",
+    "service:verify": "bun run --cwd packages/core service:verify",
+    "service:uninstall": "bun run --cwd packages/core service:uninstall"
+  },
+  "devDependencies": {
+    "stitchdevkit": "0.325.0",
+    "typescript": "^7.1.2"
+  },
+  "packageManager": "bun@1.4.5"
+}

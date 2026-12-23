@@ -1,0 +1,10 @@
+name: Idea
+description: Something that StitchGram could do for you.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to do, and what stops you now?
+    validations:
+      required: true

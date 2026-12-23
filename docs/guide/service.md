@@ -1,0 +1,154 @@
+---
+title: Install and run the service
+description: Install StitchGram, sign in to Telegram, keep the service running on macOS or Linux and give each client its own profile.
+status: active
+created: 2026-12-22 17:11 +04:00
+updated: 2026-12-22 21:18 +04:00
+type: guide
+---
+
+# Install and run the service
+
+## Install
+
+```sh
+curl -fsSL https://github.com/max-listov/stitchgram/releases/latest/download/install.sh | sh
+```
+
+The [script](../../scripts/install.sh) checks the signature of the release, downloads one file for this computer, compares it with its checksum and puts it in `~/.local/bin/stitchgram`. It needs no root access and no Bun. Then it starts `stitchgram setup`. A damaged or missing file changes nothing.
+
+The same command updates StitchGram. A service that was running continues with the new version. If the new version does not start, the previous one returns.
+
+| Computer | Build |
+| --- | --- |
+| Mac with Apple silicon | Service, CLI and the [app](../architecture/mac-app.md) |
+| Mac with an Intel processor | Service and CLI |
+| Linux with glibc, x64 or arm64 | Service and CLI |
+
+### Install from another program
+
+The script also installs from a folder, without a network and without questions. Put the files of a release in one folder: `manifest.json`, `SHA256SUMS`, `SHA256SUMS.sig`, `install.sh` and the program for this computer.
+
+```sh
+sh release/install.sh --from release --json
+```
+
+| Option | Effect |
+| --- | --- |
+| `--from <folder>` | Read the release from this folder. Every file of it must be intact. |
+| `--version <X.Y.Z>` | Install exactly this version. |
+| `--pubkey <file>` | Check the signature with this Ed25519 public key (PEM) instead of the key in the script. |
+| `--json` | End with one line: `tool`, `action` (`installed`, `updated` or `noop`), `fromVersion` and `toVersion`. |
+
+The signature check uses OpenSSL 3 or Perl, and macOS includes Perl. On a computer with neither the script refuses.
+
+With `--from` or `--json` the script does not start the setup, so run `stitchgram setup` next. The same version changes nothing. An older version and a second installation at the same time are refused. The exit code is 0 when it is done, 1 after an error, 2 when a rule refuses and 3 when the release is missing or does not match. The last line on stderr gives the reason.
+
+`stitchgram status --brief --json` prints one line in every state, also before the setup. `daemonState` is `unconfigured`, `stopped` or `running`. `daemonVersion` is the version of the running process. `ownInstallation` is false when the service of this computer belongs to another installation.
+
+## Set up
+
+Use an account that you are allowed to operate. **Run only one service for each account on a computer.**
+
+1. Open [my.telegram.org/apps](https://my.telegram.org/apps), sign in and create an app. Any name works. The setup asks for its `api_id` and `api_hash`.
+2. Scan the code: on the phone open **Telegram → Settings → Devices → Link Desktop Device**. You can also use a phone number and the code that Telegram sends.
+3. Enter the password if the account has two-step verification.
+
+The service then starts, and it starts again after a restart of the computer. On a Mac with Apple silicon the questions appear in the app's window. Use `stitchgram setup --screen terminal` to answer in the terminal. Over SSH the terminal is the default. On a Mac, run `security unlock-keychain` in that SSH session first, because the sign-in is saved in the login keychain. The hash, the code and the password are not shown while you type.
+
+Run `stitchgram setup` again at any time. It asks only for what is missing and repairs the service. The install command does the same with the newest version. If the usual port 3033 is busy, a new setup takes the next free one.
+
+## Manage the service
+
+```sh
+stitchgram status              # version, sign-in and service in short
+stitchgram service status      # details; or start, stop, restart
+stitchgram login               # sign in again, for example after you ended the session on the phone
+stitchgram login --name work   # add another account
+stitchgram serve               # run in this terminal instead of the background
+stitchgram logout --confirm    # end the session at Telegram and delete it here; add --name work for another account
+stitchgram rotate_key --confirm # replace the operator key; the previous one stops working at once
+stitchgram uninstall           # the session, keys and journal stay; with --signOut the session ends first
+```
+
+`login`, `logout` and `rotate_key` pause the service and start it again, also after a failure. Without the main account the service cannot run, so `logout` of that account also removes the service. The answer names the accounts that are still signed in; sign each one out with `--name`. Run `stitchgram setup` to connect again.
+
+If Telegram does not confirm the end of a session, it stays saved here and the command says so. You can always end a session on the phone: **Telegram → Settings → Devices**.
+
+After `rotate_key` the answer names the profiles of this computer that still have the previous key. Other computers and MCP clients with that key need the new one too. Keys for chats and bots stay valid. An installed program keeps its state in `~/.config/stitchgram/`: configuration in `.env`, the operator key and profiles. All of these files are private. [The session](../architecture/stitchkit-foundation.md#where-the-session-is-kept) is in the login keychain on macOS and in the same folder on Linux.
+
+The setup writes `.env`. These lines are optional, and the service reads them when it starts:
+
+| Setting | Effect |
+| --- | --- |
+| `API_PORT` | The port, usually 3033 |
+| `API_HOST` | The address, usually `127.0.0.1`. Any other address opens the service to other computers and needs `API_AUTH_TOKEN`. |
+| `API_AUTH_TOKEN` | [Your own operator key](#profiles) |
+
+**On macOS** launchd runs the program, and the log is `~/Library/Logs/stitchgram-service.log`. Only you can read it, and it stays below 5 MB. **On Linux** the user's systemd manager runs `~/.config/systemd/user/stitchgram.service`, and the log is in `journalctl --user -u stitchgram`. The setup asks systemd to keep the service after logout. If the system refuses, the setup says so and prints the command.
+
+A computer has one background service. An installation refuses to change the service of another one.
+
+## Run from the source
+
+Use Bun from the repository root. The [package manifest](../../package.json) records its version. On macOS the background service of a checkout also needs a `Developer ID Application` identity in the login keychain, which comes with a paid Apple developer account. Without one, use the installed program, or `bun run start` in a terminal.
+
+```sh
+bun install --frozen-lockfile
+bun run setup
+bun run build:cli && export PATH="$PWD/dist:$PATH"
+```
+
+A checkout keeps its configuration in its own root. You can prepare `.env` from the [example](../../.env.example) yourself. Building the CLI and reading help require no Telegram credentials.
+
+The commands of the program run from the source through `bun run cli`, for example `bun run cli login`. The scripts below manage the service of the checkout.
+
+```sh
+bun run start              # run in this terminal
+bun run service:install    # install, start and wait until it is ready
+bun run service:status     # state, process and log
+bun run service:restart    # finish open operations, then start again
+bun run service:verify     # check the process, its start at boot, and authorized and refused requests
+bun run service:stop
+bun run service:uninstall  # configuration, session, profiles and journal stay
+```
+
+On macOS a checkout runs through a signed launcher, `~/Applications/StitchGram Service.app` (`com.stitchgram.service`). `-- --identity <sha1|name>` selects one of several signing identities. `service:verify` also checks the signature and the icon. With `-- --login-item` it checks the login item too, and macOS asks for an administrator password to read it. Add `-- --remove-app` to `service:uninstall` to remove the launcher.
+
+Every way to start refuses a second process when another listener holds the port. Every service has 25 seconds for a clean stop.
+
+## See what happens
+
+The service records each call: who, when, from where, and the result.
+
+```sh
+stitchgram list_activity --limit 20
+```
+
+The [activity journal](../architecture/activity-journal.md) describes the record and its limits. On a Mac you can add the [menu bar app](../architecture/mac-app.md) at any time with `stitchgram app install`. It is optional.
+
+## Profiles
+
+The service creates or reuses a private operator key and prepares the `local` profile. **Every request requires a key.** A conflicting key in an existing local profile prevents startup. When only one profile exists, commands use it without `--profile`.
+
+An agent is the exception. When Claude Code, Codex or another known agent runs the CLI, the operator key works only with `--profile local`. Otherwise the command ends with `AGENT_NEEDS_KEY`. This prevents an accident. It does not stop a program that wants the key: the agent runs as you and can read your files.
+
+An explicit `API_AUTH_TOKEN` selects the operator key and bypasses automatic profile creation. It needs at least 32 characters. It is required when binding outside `127.0.0.1` or `localhost`. Keep the listener private. Protect credentials and message contents in transit if clients connect over a network.
+
+A profile contains the service address, one credential, an optional request timeout in milliseconds and an optional [account name](../architecture/several-accounts.md). The default timeout is 30 seconds. For a separate client, prepare a private JSON file outside the checkout. Replace the placeholder with the credential appropriate to that client.
+
+```json
+{
+  "url": "http://127.0.0.1:3033",
+  "token": "<issued credential>",
+  "timeoutMs": 30000
+}
+```
+
+Set `PROFILE_FILE` to that file's path and import it under a distinct name.
+
+```sh
+stitchgram configure --name workstation --file "$PROFILE_FILE"
+```
+
+The CLI stores named profiles in `~/.config/stitchgram/profiles/<name>.json` with mode `0600`. Select this one with `--profile workstation`. An explicitly named profile must exist. Give an agent a [chat key](../architecture/chat-keys.md) and a test runner a bot grant, never the operator key.

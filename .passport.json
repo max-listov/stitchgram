@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "identity": {
+    "repositoryId": "max-listov/stitchgram",
+    "project": "stitchgram",
+    "policy": "public-source",
+    "productName": "StitchGram"
+  },
+  "presentation": {
+    "version": 1,
+    "asset": "docs/brand/avatar.png"
+  },
+  "rules": {
+    "scan": {
+      "roots": ["packages/core/src", "packages/core/scripts", "packages/shared/src", "packages/shared/scripts"]
+    }
+  },
+  "layout": {
+    "backlogRoots": []
+  }
+}
