@@ -14,7 +14,7 @@ import { releaseLicenses } from './licenses';
 import { notaryKey } from './notarize';
 import { LICENSES, programName, releaseAssets, systems } from './release-files';
 import { missingMachine } from './release-run';
-import { requireFreeOrSame, sdkSubject } from './sdk-release';
+import { requireFreeOrSame, requirePublishedPeers, sdkSubject } from './sdk-release';
 
 const root = mkdtempSync(join(tmpdir(), 'stitchgram-release-test-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -208,4 +208,10 @@ test('only a release without a machine is repeated', () => {
   expect(missingMachine(state('success', 'cancelled'), 'Cancelled by a person')).toBe(
     false,
   );
+});
+
+test('a new SDK needs a published StitchKit, a published one does not change', () => {
+  expect(() => requirePublishedPeers('new', true)).toThrow('Publish StitchKit first');
+  expect(() => requirePublishedPeers('new', false)).not.toThrow();
+  expect(() => requirePublishedPeers('published', true)).not.toThrow();
 });

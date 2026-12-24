@@ -193,8 +193,15 @@ export async function sdkMetadata(options: { allowPreview?: boolean } = {}) {
   return (await readPackageConfig(options.allowPreview ?? false)).sdk;
 }
 
-export async function packageSdk(outDir: string | undefined, devVersion?: string) {
-  const allowPreview = outDir === undefined || devVersion !== undefined;
+/**
+ * A build with an archive of StitchKit from this repository needs `allowPreview`. Its result tells about the
+ * archive, because a new SDK may be published only against a published StitchKit.
+ */
+export async function packageSdk(
+  outDir: string | undefined,
+  devVersion?: string,
+  allowPreview = outDir === undefined || devVersion !== undefined,
+) {
   const { sdk, allowPrerelease } = await readPackageConfig(allowPreview);
   const version = devVersion ?? sdk.version;
   const runtime = z
@@ -278,6 +285,7 @@ export async function packageSdk(outDir: string | undefined, devVersion?: string
     return {
       ...report,
       private: metadata.private === true,
+      builtWithPreview: allowPrerelease.length > 0,
       tarball: outDir ? join(outDir, report.archive) : null,
       verified: true,
       bundledModules: built.modules.length,

@@ -28,7 +28,7 @@ For [local SDK development](../architecture/sdk.md#try-a-local-build), run `bun 
 
 `bun run app:dev -- --sign-in` opens the development app with an invented sign-in. The code `00000` and the password `wrong` are refused, and every other value is accepted. The app starts the program named in `STITCHGRAM_PROGRAM`, or the installed one when the variable is empty.
 
-`bun run build:release` builds the files of a release in `dist/release/`: a program for each platform, the [SDK](../architecture/sdk.md), the [install script](../../scripts/install.sh), and `stitchgram-licenses.txt`. It stops when npm already has this version of the SDK with other contents. Add `-- --only darwin-arm64` to build for one platform, and `-- --app <archive>` to take a signed app from another Mac. It needs a Mac with Swift and a Developer ID identity. It publishes nothing, and it stops when a file contains a path of this computer.
+`bun run build:release` builds the files of a release in `dist/release/`: a program for each platform, the [SDK](../architecture/sdk.md), the [install script](../../scripts/install.sh), and `stitchgram-licenses.txt`. It stops when npm already has this version of the SDK with other contents, and when a new SDK is built with an unpublished StitchKit. Add `-- --only darwin-arm64` to build for one platform, and `-- --app <archive>` to take a signed app from another Mac. It needs a Mac with Swift and a Developer ID identity. It publishes nothing, and it stops when a file contains a path of this computer.
 
 `bun run seal:release` then writes `manifest.json`, `SHA256SUMS` and its signature. It compiles nothing, so no compiler runs beside the key. The Ed25519 key comes from `STITCHGRAM_RELEASE_SIGNING_KEY`, or from the file named in `STITCHGRAM_RELEASE_KEY`. Its public half is in [product.ts](../../packages/shared/src/product.ts) and in the script, and any other key is refused. `devkit installable` of StitchDevKit writes and signs the manifest and the checksums, and its `verify` command checks a finished folder. After a change of the script, run `devkit installable prove` in a container without a network: it starts the script for real.
 
@@ -48,7 +48,9 @@ bun packages/core/scripts/release.ts            # publishes the version of versi
 bun packages/core/scripts/release.ts --trial    # everything except the publication
 ```
 
-The [script](../../packages/core/scripts/release.ts) checks, builds and signs the app on this Mac. It puts the archive in a draft on GitHub, writes the SHA-256 of the archive into the tag `v<version>` and pushes the tag. Then it follows the [release workflow](../../.github/workflows/release.yml) and repeats a job when GitHub has no machine for it.
+The [script](../../packages/core/scripts/release.ts) checks, builds and signs the app on this Mac, in a clean copy of the commit. It puts the archive in a draft on GitHub, writes the SHA-256 of the archive into the tag `v<version>` and pushes the tag. Then it follows the [release workflow](../../.github/workflows/release.yml) and repeats a job when GitHub has no machine for it.
+
+When the release is signed, the script downloads it and starts the program with a temporary home folder. The workflow publishes only after that. If the program does not start, the script cancels the workflow.
 
 The app is built here because only the app needs Xcode 27, and GitHub often has no free Mac with Apple silicon. Everything else runs on Macs with Intel processors and on Linux.
 

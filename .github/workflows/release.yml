@@ -44,8 +44,11 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+    outputs:
+      draft: ${{ steps.take.outputs.draft }}
     steps:
       - name: Take the app that the tag names
+        id: take
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -58,6 +61,7 @@ jobs:
           printf '%s\n' "$APP" | grep -qxE '[0-9a-f]{64}' || { echo "::error::There is no SHA-256 of the app"; exit 1; }
           gh release download "app-$APP" --pattern StitchGram.app.zip
           echo "$APP  StitchGram.app.zip" | sha256sum --check --strict
+          echo "draft=app-$APP" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app
@@ -111,6 +115,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
+    outputs:
+      sums: ${{ steps.seal.outputs.sums }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -124,10 +130,13 @@ jobs:
           name: built
           path: dist/release
       - name: Sign the checksums
+        id: seal
         env:
           STITCHGRAM_RELEASE_SIGNING_KEY: ${{ secrets.STITCHGRAM_RELEASE_SIGNING_KEY }}
           STITCHGRAM_RELEASE_PREVIOUS_KEY: ${{ secrets.STITCHGRAM_RELEASE_PREVIOUS_KEY }}
-        run: bun run seal:release --complete
+        run: |
+          bun run seal:release --complete
+          echo "sums=$(sha256sum dist/release/SHA256SUMS | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sealed
@@ -153,6 +162,23 @@ jobs:
           path: sealed
       - run: sh scripts/ci/try-release.sh sealed
 
+  # release.ts starts the sealed program on the Mac with Apple silicon that built the app, and says so in the draft.
+  started:
+    needs: [ app, seal ]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Wait until the program has started on Apple silicon
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DRAFT: ${{ needs.app.outputs.draft }}
+          SUMS: ${{ needs.seal.outputs.sums }}
+        run: |
+          until gh release download "$DRAFT" --pattern started.txt --output - 2>/dev/null | grep -qxF "$SUMS"; do sleep 5; done
+
   # The publication does not wait for this Mac, because GitHub often has none.
   try-apple-silicon:
     needs: seal
@@ -170,7 +196,7 @@ jobs:
 
   publish:
     if: github.ref_type == 'tag'
-    needs: try
+    needs: [ try, started ]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

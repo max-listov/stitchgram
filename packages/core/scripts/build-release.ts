@@ -20,7 +20,7 @@ import { releaseLicenses } from './licenses';
 import { notaryKey } from './notarize';
 import { receivedApp } from './received-app';
 import { LICENSES, programName, releaseFolder, systems } from './release-files';
-import { requireFreeOrSame, sdkSubject } from './sdk-release';
+import { requireFreeOrSame, requirePublishedPeers, sdkSubject } from './sdk-release';
 
 if (process.platform !== 'darwin')
   throw new Error('Build a release on a Mac: it contains the signed Mac app.');
@@ -119,11 +119,11 @@ try {
     ...targets.map((target) => buildProgram(target, app)),
   ]);
   const inputs = new Set(used.flat());
-  const sdk = await packageSdk(join(work, 'sdk'));
+  const sdk = await packageSdk(join(work, 'sdk'), undefined, true);
   copyFileSync(join(work, 'sdk', sdk.archive), join(releaseFolder, sdk.archive));
-  console.log(
-    `${sdk.archive}: ${await requireFreeOrSame(await sdkSubject(releaseFolder))}`,
-  );
+  const sdkState = await requireFreeOrSame(await sdkSubject(releaseFolder));
+  requirePublishedPeers(sdkState, sdk.builtWithPreview);
+  console.log(`${sdk.archive}: ${sdkState}`);
   writeFileSync(join(releaseFolder, LICENSES), releaseLicenses([...inputs]));
   copyFileSync(
     join(repositoryRoot, 'scripts', 'install.sh'),

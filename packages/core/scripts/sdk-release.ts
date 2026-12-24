@@ -39,6 +39,14 @@ export async function sdkSubject(folder: string): Promise<TrustedNpmPackageSubje
   };
 }
 
+/** Only an SDK that npm already has with the same contents may come from a build with an unpublished StitchKit. */
+export function requirePublishedPeers(state: 'new' | 'published', withPreview: boolean) {
+  if (state === 'new' && withPreview)
+    throw new Error(
+      'This SDK is new, and the build uses an archive of StitchKit. Publish StitchKit first, then run `devkit preview retire stitchkit`.',
+    );
+}
+
 /** A published version never changes, so a changed SDK needs a new version. This has to fail before the release and not after it. */
 export async function requireFreeOrSame(
   subject: TrustedNpmPackageSubject,

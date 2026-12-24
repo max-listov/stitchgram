@@ -13,6 +13,7 @@ import {
 } from '../src/macos/app/build';
 import { APP } from '../src/macos/app/identity';
 import { installApp } from '../src/macos/app/install';
+import { refuseBuildPath } from './build-path';
 
 const [command, value, option] = process.argv.slice(2);
 
@@ -139,11 +140,12 @@ switch (command) {
     );
     break;
   }
-  case 'build':
-    console.log(
-      JSON.stringify({ ...(await buildApp()), archive: await packApp() }, null, 2),
-    );
+  case 'build': {
+    const app = await buildApp();
+    refuseBuildPath(app.appPath);
+    console.log(JSON.stringify({ ...app, archive: await packApp() }, null, 2));
     break;
+  }
   case 'install': {
     const { teamIdentifier: team } = await buildApp();
     await packApp();
