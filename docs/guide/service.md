@@ -117,7 +117,7 @@ bun run service:stop
 bun run service:uninstall  # configuration, session, profiles and journal stay
 ```
 
-On macOS a checkout runs through a signed launcher, `~/Applications/StitchGram Service.app` (`com.stitchgram.service`). `-- --identity <sha1|name>` selects one of several signing identities. `service:verify` also checks the signature and the icon. With `-- --login-item` it checks the login item too, and macOS asks for an administrator password to read it. Add `-- --remove-app` to `service:uninstall` to remove the launcher.
+On macOS a checkout runs through a signed launcher, `~/.local/libexec/StitchGram Service.app` (`com.stitchgram.service`). `service:install` moves a service that an earlier version put into `~/Applications`. `-- --identity <sha1|name>` selects one of several signing identities. `service:verify` also checks the signature and the icon. With `-- --login-item` it checks the login item too, and macOS asks for an administrator password to read it. Add `-- --remove-app` to `service:uninstall` to remove the launcher.
 
 Every way to start refuses a second process when another listener holds the port. Every service has 25 seconds for a clean stop.
 

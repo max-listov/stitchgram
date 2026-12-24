@@ -1,15 +1,17 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { readLaunchdPlist } from 'stitchkit/service-host';
 import { programPath } from '../host/service';
 import { fakeLaunchd } from '../testing/fake-launchd';
@@ -22,10 +24,18 @@ let home = '';
 let launchd: ReturnType<typeof fakeLaunchd>;
 let build = 'first';
 let answers = true;
+let signedBy: string | null = null;
+const TEAM = 'TEAM123456';
+/** The processes whose program was replaced after their start. */
+const replaced = new Set<string>();
 beforeEach(() => {
   home = realpathSync(mkdtempSync(join(tmpdir(), 'stitchgram-launchd-')));
-  launchd = fakeLaunchd();
-  [build, answers] = ['first', true];
+  launchd = fakeLaunchd((target) => {
+    if (/^\d+$/.test(target)) return replaced.has(target) ? null : TEAM;
+    return target.startsWith(home) ? signedBy : null;
+  });
+  [build, answers, signedBy] = ['first', true, TEAM];
+  replaced.clear();
   writeFileSync(join(home, 'stitchgram'), '#!/bin/sh\n', { mode: 0o755 });
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
@@ -33,8 +43,25 @@ afterEach(() => rmSync(home, { recursive: true, force: true }));
 const agent = (label = 'com.stitchgram.service') =>
   join(home, 'Library', 'LaunchAgents', `${label}.plist`);
 const launcherPath = () => defaultBundlePaths(home).launcherPath;
+const libexec = () => join(home, '.local', 'libexec', 'StitchGram Service.app');
 
-/** The installed program of a Mac in a temporary folder. */
+/** Puts a program where the app of the service has it. */
+const placed = (executable: string): MacInstallation['app'] => ({
+  team: async () => TEAM,
+  async place(bundlePath) {
+    const path = join(bundlePath, 'Contents', 'MacOS', executable);
+    if (existsSync(path)) return { state: 'current' };
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(
+      join(bundlePath, 'Contents', 'Info.plist'),
+      `<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.stitchgram.service</string><key>CFBundleExecutable</key><string>${executable}</string></dict></plist>`,
+    );
+    return { state: 'installed' };
+  },
+});
+
+/** The installed program of a Mac in a temporary folder. It was built without the app of the service. */
 const installed = (changes: Partial<MacInstallation> = {}) =>
   macServiceManager({
     program: () => ({
@@ -43,6 +70,7 @@ const installed = (changes: Partial<MacInstallation> = {}) =>
       environment: { STITCHGRAM_BUILD: build },
     }),
     checkout: null,
+    app: null,
     home,
     port: () => FREE_PORT,
     ready: async () => {
@@ -59,21 +87,12 @@ const checkout = (folder: string) =>
       workingDirectory: home,
       environment: {},
     }),
-    launcher: async () => ({ ...current, launcherPath: launcherPath() }),
+    app: placed('stitchgram-launcher'),
   });
-const current: Omit<Awaited<ReturnType<MacInstallation['launcher']>>, 'launcherPath'> = {
-  state: 'current',
-  bundlePath: '',
-  specDigest: '',
-  signature: {
-    bundlePath: '',
-    identifier: '',
-    teamIdentifier: '',
-    cdHash: '',
-    authorities: [],
-    hasHardenedRuntime: true,
-  },
-};
+/** The program of a release, which carries the app of the service. */
+const released = () => installed({ app: placed('StitchGramService') });
+/** Which installation the service belongs to. Earlier versions did not write it. */
+const NAMED = /\s*<key>STITCHKIT_SERVICE_INSTALLATION<\/key>\s*<string>[^<]*<\/string>/;
 const refusal = (work: Promise<unknown>) =>
   work.then(
     () => 'accepted',
@@ -81,7 +100,7 @@ const refusal = (work: Promise<unknown>) =>
   );
 
 mac(
-  'the installed program is its own service, and an update starts the new one',
+  'a program without the app is its own service, and an update starts the new one',
   async () => {
     expect(await installed().install()).toMatchObject({
       action: 'installed',
@@ -124,7 +143,7 @@ mac(
 
     launchd.calls.length = 0;
     const before = readFileSync(agent(), 'utf8');
-    for (const other of [checkout('/work/two'), installed()])
+    for (const other of [checkout('/work/two'), installed(), released()])
       for (const work of [
         other.install,
         other.restart,
@@ -138,12 +157,77 @@ mac(
   },
 );
 
+mac('a release runs its program through an app outside the list of apps', async () => {
+  expect(await released().install()).toMatchObject({ action: 'installed' });
+  expect(await readLaunchdPlist({ path: agent() })).toMatchObject({
+    ProgramArguments: [
+      join(libexec(), 'Contents', 'MacOS', 'StitchGramService'),
+      join(home, 'stitchgram'),
+      'serve',
+    ],
+    AssociatedBundleIdentifiers: ['com.stitchgram.service'],
+  });
+  expect(await released().install()).toMatchObject({ action: 'unchanged' });
+  // An update puts another program at the same path.
+  replaced.add(launchd.pid());
+  expect(await released().install()).toMatchObject({ action: 'updated' });
+  expect(await refusal(checkout('/work/one').install())).toBe(
+    'SERVICE_FROM_ANOTHER_INSTALLATION',
+  );
+  await released().uninstall({ removeApp: true });
+  expect([existsSync(libexec()), existsSync(join(home, 'stitchgram'))]).toEqual([
+    false,
+    true,
+  ]);
+});
+
+mac('a release takes the service of version 0.7.2 over, or leaves it alone', async () => {
+  await installed().install();
+  const before = readFileSync(agent(), 'utf8').replace(NAMED, '');
+  writeFileSync(agent(), before);
+  expect(await released().status()).toMatchObject({ running: true, movePending: true });
+
+  signedBy = 'STRANGER12';
+  expect(await refusal(released().install())).toBe('SERVICE_FROM_ANOTHER_INSTALLATION');
+  signedBy = TEAM;
+  answers = false;
+  expect(await refusal(released().install())).toContain('stitchgram-service.log');
+  expect([readFileSync(agent(), 'utf8'), existsSync(libexec())]).toEqual([before, false]);
+  expect(await released().status()).toMatchObject({ running: true, movePending: true });
+
+  answers = true;
+  expect(await released().install()).toMatchObject({
+    action: 'updated',
+    movePending: false,
+  });
+  expect(existsSync(join(home, 'stitchgram'))).toBe(true);
+});
+
+mac('a checkout takes its service out of the Applications folder', async () => {
+  await checkout('/work/one').install();
+  const old = join(home, 'Applications', 'StitchGram Service.app');
+  mkdirSync(dirname(old), { recursive: true });
+  renameSync(libexec(), old);
+  // launchd reads the definition with the old path, as version 0.7.2 wrote it.
+  const definition = readFileSync(agent(), 'utf8').replace(libexec(), old);
+  await launchd.start(agent(), definition);
+  expect(await checkout('/work/one').status()).toMatchObject({ movePending: true });
+  expect(await checkout('/work/one').restart()).toMatchObject({ movePending: true });
+  expect(await refusal(checkout('/work/two').install())).toBe(
+    'SERVICE_FROM_ANOTHER_INSTALLATION',
+  );
+  expect(await checkout('/work/one').install()).toMatchObject({ action: 'updated' });
+  expect(await readLaunchdPlist({ path: agent() })).toMatchObject({
+    ProgramArguments: [launcherPath()],
+  });
+  expect([existsSync(old), existsSync(libexec())]).toEqual([false, true]);
+});
+
 mac('the service of version 0.6.0 in this checkout is updated', async () => {
   await checkout('/work/one').install();
-  const named = /\s*<key>STITCHKIT_SERVICE_INSTALLATION<\/key>\s*<string>[^<]*<\/string>/;
   const earlier = readFileSync(agent(), 'utf8');
-  expect(earlier).toMatch(named);
-  writeFileSync(agent(), earlier.replace(named, ''));
+  expect(earlier).toMatch(NAMED);
+  writeFileSync(agent(), earlier.replace(NAMED, ''));
   expect(await checkout('/work/one').install()).toMatchObject({ action: 'updated' });
   expect(readFileSync(agent(), 'utf8')).toBe(earlier);
 });

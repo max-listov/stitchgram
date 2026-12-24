@@ -11,7 +11,7 @@ import { macosAppSources } from 'stitchkit-macos';
 import { repositoryRoot } from '../../core/paths';
 import { stitchGramVersion } from '../../core/version';
 import { environment } from '../../env';
-import { readStitchGramIconSource } from '../bundle';
+import { readStitchGramIconSource, STITCHGRAM_APP } from '../bundle';
 import { agentIcons } from './agent-icons';
 import { APP } from './identity';
 import { swiftClient } from './swift-client';
@@ -21,7 +21,6 @@ const project = join(repositoryRoot, 'macos', 'StitchGramApp');
 const buildDirectory = join(repositoryRoot, 'macos', '.build.noindex');
 const devName = `${APP.name} Dev`;
 export const builtDevApp = join(buildDirectory, `${devName}.app`);
-export const appArchive = join(buildDirectory, APP.archive);
 
 const swiftFiles = (folder: string) =>
   readdirSync(join(project, folder))
@@ -81,15 +80,31 @@ export async function buildApp(options: { dev?: boolean; identity?: string } = {
   return { appPath, bundleId, identity, teamIdentifier: signature.teamIdentifier };
 }
 
-/** Packs the signed app into the archive that the macOS CLI carries. */
-export async function packApp(
-  appPath = join(buildDirectory, `${APP.name}.app`),
-): Promise<string> {
+/** Builds the app of the service. It starts the installed program, and one build fits every Mac and home folder. */
+export async function buildServiceApp(identity: string): Promise<string> {
+  const { appPath } = await buildMacosApp({
+    outputDirectory: buildDirectory,
+    name: STITCHGRAM_APP.name,
+    bundleIdentifier: STITCHGRAM_APP.bundleId,
+    version: STITCHGRAM_APP.version,
+    presence: 'background',
+    minimumSystemVersion: APP.minimumSystem,
+    icon: readStitchGramIconSource(),
+    program: { kind: 'launcher' },
+    infoPlist: STITCHGRAM_APP.infoPlist,
+    signing: { identity },
+  });
+  return appPath;
+}
+
+/** Packs a signed app into the archive that the macOS CLI carries. */
+export async function packApp(appPath: string, name: string): Promise<string> {
+  const archive = join(buildDirectory, name);
   mkdirSync(buildDirectory, { recursive: true });
-  rmSync(appArchive, { force: true });
+  rmSync(archive, { force: true });
   const { exitCode, stderr } = await runNativeCommand({
     executable: '/usr/bin/ditto',
-    args: ['-c', '-k', '--keepParent', appPath, appArchive],
+    args: ['-c', '-k', '--keepParent', appPath, archive],
     envPolicy: 'ambient',
     ownerLoss: 'terminate',
     timeoutMs: 60_000,
@@ -98,7 +113,7 @@ export async function packApp(
   });
   if (exitCode !== 0)
     throw new Error(`The app was not packed: ${new TextDecoder().decode(stderr).trim()}`);
-  return appArchive;
+  return archive;
 }
 
 export async function runProgram(

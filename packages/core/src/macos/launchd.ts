@@ -19,10 +19,10 @@ import {
 } from '../host/service';
 import {
   defaultBundlePaths,
-  ensureStitchGramAppBundle,
   STITCHGRAM_APP,
   verifyStitchGramBundleSignature,
 } from './bundle';
+import { checkoutServiceApp, releasedServiceApp, type ServiceApp } from './service-app';
 import { serviceLogPath } from './service-log';
 
 export const LEGACY_DEVKIT_LABEL = 'com.stitchdevkit.process.stitchgram';
@@ -30,13 +30,12 @@ export const LEGACY_DEVKIT_LABEL = 'com.stitchdevkit.process.stitchgram';
 /** What differs between a checkout and an installed program, and what a test replaces. */
 export interface MacInstallation {
   program(): ServiceProgram;
-  /** A checkout starts Bun through its own signed launcher. A standalone program needs none. */
   checkout: string | null;
   home: string;
   port(): number;
   ready(port: number, signal: AbortSignal): Promise<void>;
-  /** Makes the launcher of a checkout. */
-  launcher: typeof ensureStitchGramAppBundle;
+  /** Null for a program that carries no app: launchd then starts the program itself. */
+  app: ServiceApp | null;
   launchd?: LaunchdHostAdapter;
 }
 const thisInstallation: MacInstallation = {
@@ -45,7 +44,7 @@ const thisInstallation: MacInstallation = {
   home: homedir(),
   port: servicePort,
   ready: waitForHttpReady,
-  launcher: ensureStitchGramAppBundle,
+  app: standalone ? releasedServiceApp() : checkoutServiceApp,
 };
 
 const plistOf = (label: string, home = homedir()) =>
@@ -58,22 +57,30 @@ function serviceOf(
 ): MacosService {
   const { command, workingDirectory, environment } = here.program();
   const [executable, ...args] = command;
-  const { appPath } = defaultBundlePaths(here.home);
+  const { app } = here;
   return createMacosService({
     label: STITCHGRAM_APP.label,
-    ...(here.checkout
-      ? {
-          // Every checkout has the same launcher path, so its folder tells them apart.
-          installation: here.checkout,
-          bundle: {
-            path: appPath,
-            identifier: STITCHGRAM_APP.bundleId,
-            install: () =>
-              here.launcher({ bunPath: executable, workingDirectory, identity, force }),
-          },
-          program: { executable: STITCHGRAM_APP.executable },
-        }
-      : { program: { path: executable, args } }),
+    // The app stands at one path for all of them, so this name tells the installations apart.
+    installation: here.checkout ?? executable,
+    ...(app && {
+      bundle: {
+        name: STITCHGRAM_APP.product,
+        identifier: STITCHGRAM_APP.bundleId,
+        teamIdentifier: () => app.team(identity),
+        install: (bundlePath: string) =>
+          app.place(bundlePath, {
+            program: executable,
+            workingDirectory,
+            identity,
+            force,
+          }),
+      },
+    }),
+    // Up to version 0.7.2 an installed program was the service without an app.
+    ...(app && !here.checkout && { movedFrom: [executable] }),
+    program: here.checkout
+      ? { executable: STITCHGRAM_APP.executable }
+      : { path: executable, args },
     environment: {
       PATH: buildServicePathEnv(executable, workingDirectory, here.home),
       // The app runs its commands with this program, so a service from a checkout has the same buttons.
@@ -87,7 +94,7 @@ function serviceOf(
       await here.ready(here.port(), signal);
       return 'current';
     },
-    ...(here.launchd && { adapter: here.launchd }),
+    ...(here.launchd && { adapter: here.launchd, runner: here.launchd }),
   });
 }
 
@@ -171,8 +178,11 @@ export function macServiceManager(
       }),
     restart: () =>
       explained(here, async () => {
-        if (here.checkout) await verifyStitchGramBundleSignature();
-        return serviceOf(here).restart();
+        const service = serviceOf(here);
+        // Until `install` moves it, the service of an earlier version has its app somewhere else.
+        if (here.checkout && !(await service.status()).movePending)
+          await verifyStitchGramBundleSignature(defaultBundlePaths(here.home).appPath);
+        return service.restart();
       }),
     stop: () =>
       explained(here, async () => {
@@ -185,7 +195,7 @@ export function macServiceManager(
     uninstall: ({ removeApp = false } = {}) =>
       explained(here, async () => ({
         serviceRemoved: await serviceOf(here).uninstall({
-          app: removeApp && here.checkout ? 'remove' : 'keep',
+          app: removeApp && here.app ? 'remove' : 'keep',
         }),
       })),
   };

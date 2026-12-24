@@ -353,7 +353,7 @@ export const serviceCommands = [
           parts: [
             {
               name: 'background service',
-              remove: () => findServiceManager()?.uninstall(),
+              remove: () => findServiceManager()?.uninstall({ removeApp: true }),
             },
             {
               name: 'StitchGram app',

@@ -4,7 +4,6 @@ import { join, resolve } from 'node:path';
 import { profileStore } from '../src/cli/profile';
 import { environment } from '../src/env';
 import {
-  appArchive,
   buildApp,
   builtDevApp,
   compileHelper,
@@ -143,15 +142,19 @@ switch (command) {
   case 'build': {
     const app = await buildApp();
     refuseBuildPath(app.appPath);
-    console.log(JSON.stringify({ ...app, archive: await packApp() }, null, 2));
+    console.log(
+      JSON.stringify(
+        { ...app, archive: await packApp(app.appPath, APP.archive) },
+        null,
+        2,
+      ),
+    );
     break;
   }
   case 'install': {
-    const { teamIdentifier: team } = await buildApp();
-    await packApp();
-    console.log(
-      JSON.stringify(await installApp(Bun.file(appArchive), { team }), null, 2),
-    );
+    const { teamIdentifier: team, appPath } = await buildApp();
+    const archive = Bun.file(await packApp(appPath, APP.archive));
+    console.log(JSON.stringify(await installApp(archive, { team }), null, 2));
     break;
   }
   default:

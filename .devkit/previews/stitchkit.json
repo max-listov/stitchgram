@@ -1,9 +1,9 @@
 {
   "schema": "package-preview/v1",
   "name": "stitchkit",
-  "version": "0.150.1-dev.sa918bbd1602f",
-  "archive": "vendor/stitchkit/stitchkit-preview-4aeeb2613db8.tgz",
-  "sha256": "4aeeb2613db802af8537d897d57b37f93e783243fdeff51fcacd6158ae87b921",
+  "version": "0.150.1-dev.se43186f8bdea",
+  "archive": "vendor/stitchkit/stitchkit-preview-5b927468e395.tgz",
+  "sha256": "5b927468e395a1abecedda2a736cd18ffb661e185b7d09c1611136deac956423",
   "npmVersion": "0.150.1",
   "declaredSpecs": {
     "packages/core/package.json": "0.150.1",
@@ -12,5 +12,5 @@
   "source": {
     "kind": "archive"
   },
-  "installedAt": "2026-12-24T05:27:01.884Z"
+  "installedAt": "2026-12-24T07:04:27.820Z"
 }

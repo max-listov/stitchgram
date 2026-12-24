@@ -25,6 +25,23 @@ expect "stitchgram $version" "$("$program" --version)"
 expect '"daemonState":"unconfigured"' "$("$program" status --brief --json | tr -d ' ')"
 if [ "$(uname -s)" = Darwin ]; then
   codesign --verify --strict "$program"
+  # launchd starts the program through the app of the service. Without an account the program says so and ends.
+  service="$HOME/.local/libexec/StitchGram Service.app"
+  log="$HOME/Library/Logs/stitchgram-service.log"
+  mkdir -p "$HOME/.config/stitchgram"
+  printf 'TG_API_ID=1\nTG_API_HASH=%032d\n' 0 > "$HOME/.config/stitchgram/.env"
+  "$program" service start > /dev/null 2>&1 &
+  start=$!
+  tries=0
+  until grep -qs 'There is no Telegram session yet' "$log"; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 60 ] || { echo "The service did not start through its app:" >&2; cat "$log" >&2; exit 1; }
+    sleep 1
+  done
+  kill "$start" 2>/dev/null || true
+  wait "$start" 2>/dev/null || true
+  expect "$service/Contents/MacOS/StitchGramService" "$(cat "$HOME/Library/LaunchAgents/com.stitchgram.service.plist")"
+  spctl --assess --type execute --verbose "$service"
   # The archive of the app is only in the program for Apple silicon.
   if [ "$(uname -m)" = arm64 ]; then
     expect '"action":"installed"' "$("$program" app install --open false --json | tr -d ' \n')"
@@ -33,5 +50,7 @@ if [ "$(uname -s)" = Darwin ]; then
   fi
 fi
 expect "$program" "$("$program" uninstall --json)"
-[ ! -e "$program" ] || { echo "$program is still there." >&2; exit 1; }
+for path in "$program" "$HOME/.local/libexec/StitchGram Service.app" "$HOME/Library/LaunchAgents/com.stitchgram.service.plist"; do
+  [ ! -e "$path" ] || { echo "$path is still there." >&2; exit 1; }
+done
 echo "StitchGram $version works on $(uname -s) $(uname -m)."

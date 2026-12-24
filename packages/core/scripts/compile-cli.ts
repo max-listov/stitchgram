@@ -7,21 +7,21 @@ export interface CliTarget {
 }
 
 /**
- * Builds the CLI, which is also the service. `app` puts the archive of the signed Mac app inside it.
+ * Builds the CLI, which is also the service. `archives` are the signed Mac apps that it carries.
  * Returns the files that the program is made of.
  */
 export async function compileCli(options: {
   outfile: string;
   target?: CliTarget;
-  app?: string;
+  archives?: string[];
 }): Promise<string[]> {
-  const { outfile, target, app } = options;
+  const { outfile, target, archives = [] } = options;
   const { platform, architecture } = target ?? {
     platform: process.platform,
     architecture: process.arch,
   };
   const result = await Bun.build({
-    entrypoints: [join(import.meta.dir, '../src/cli/index.ts'), ...(app ? [app] : [])],
+    entrypoints: [join(import.meta.dir, '../src/cli/index.ts'), ...archives],
     compile: {
       outfile,
       // The folder of the caller must not configure the program.

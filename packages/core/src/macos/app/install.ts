@@ -11,6 +11,7 @@ import {
   MacosCodesignError,
   uninstallMacosApp,
 } from 'stitchkit/service-host/macos';
+import { embeddedFile } from '../embedded';
 import { ownTeam } from '../team';
 import { APP } from './identity';
 
@@ -95,18 +96,12 @@ export async function uninstallApp(app = installedApp()) {
 }
 
 /** The macOS build of the CLI carries the signed app. Other builds do not. */
-const embeddedApp = () =>
-  Bun.embeddedFiles.find(
-    (blob) => 'name' in blob && String(blob.name).endsWith(APP.archive),
-  );
-
-export const hasBundledApp = () =>
-  process.platform === 'darwin' && embeddedApp() !== undefined;
+export const hasBundledApp = () => embeddedFile(APP.archive) !== undefined;
 
 export function bundledApp(): Blob {
   requireMac();
   return (
-    embeddedApp() ??
+    embeddedFile(APP.archive) ??
     refuse(
       'This CLI was built without the app.',
       'Run `bun run app:install` in the StitchGram checkout.',

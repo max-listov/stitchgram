@@ -5,6 +5,7 @@ import {
   type EnsureSignedBundleResult,
   ensureSignedBundle,
   type MacosIconSource,
+  macosServiceAppPath,
   verifySignedBundle,
 } from 'stitchkit/service-host/macos';
 import { repositoryRoot } from '../core/paths';
@@ -12,12 +13,19 @@ import { stitchGramVersion } from '../core/version';
 import { serverEntry } from '../host/service';
 
 export const STITCHGRAM_APP = {
+  /** StitchKit keeps the app of a service at `~/.local/libexec/<product> Service.app`. */
+  product: 'StitchGram',
   name: 'StitchGram Service',
+  archive: 'StitchGramService.app.zip',
   bundleId: 'com.stitchgram.service',
   label: 'com.stitchgram.service',
   executable: 'stitchgram-launcher',
   version: stitchGramVersion,
   iconBackground: '#EBF5FF',
+  infoPlist: {
+    NSLocalNetworkUsageDescription:
+      'StitchGram serves its local Telegram account API on this Mac.',
+  },
 } as const;
 
 /** The only place that knows where the launcher of the service stands. */
@@ -28,7 +36,10 @@ export interface BundlePaths {
 }
 
 export function defaultBundlePaths(home = homedir()): BundlePaths {
-  const appPath = join(home, 'Applications', `${STITCHGRAM_APP.name}.app`);
+  const appPath = macosServiceAppPath({
+    name: STITCHGRAM_APP.product,
+    homeDirectory: home,
+  });
   return {
     appPath,
     launcherPath: join(appPath, 'Contents', 'MacOS', STITCHGRAM_APP.executable),
@@ -51,16 +62,15 @@ export function readStitchGramIconSource(
 }
 
 export async function ensureStitchGramAppBundle(options: {
+  bundlePath: string;
   bunPath: string;
   workingDirectory: string;
   identity?: string | null;
   expectedTeamId?: string;
   force?: boolean;
-}): Promise<EnsureSignedBundleResult & { launcherPath: string }> {
-  const { appPath: bundlePath, launcherPath, avatarPngPath } = defaultBundlePaths();
-
-  const result = await ensureSignedBundle({
-    bundlePath,
+}): Promise<EnsureSignedBundleResult> {
+  return ensureSignedBundle({
+    bundlePath: options.bundlePath,
     bundleIdentifier: STITCHGRAM_APP.bundleId,
     bundleName: STITCHGRAM_APP.name,
     displayName: STITCHGRAM_APP.name,
@@ -69,11 +79,8 @@ export async function ensureStitchGramAppBundle(options: {
     shortVersionString: STITCHGRAM_APP.version,
     lsBackgroundOnly: true,
     requireHardenedRuntime: true,
-    extraInfoPlistEntries: {
-      NSLocalNetworkUsageDescription:
-        'StitchGram serves its local Telegram account API on this Mac.',
-    },
-    icon: readStitchGramIconSource(avatarPngPath),
+    extraInfoPlistEntries: STITCHGRAM_APP.infoPlist,
+    icon: readStitchGramIconSource(),
     launcher: {
       targetExecutable: options.bunPath,
       fixedArgs: [serverEntry],
@@ -85,8 +92,6 @@ export async function ensureStitchGramAppBundle(options: {
     ...(options.expectedTeamId ? { expectedTeamId: options.expectedTeamId } : {}),
     ...(options.force ? { force: true } : {}),
   });
-
-  return { ...result, launcherPath };
 }
 
 export function verifyStitchGramBundleSignature(

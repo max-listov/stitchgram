@@ -108,7 +108,7 @@ function healthySnapshot(): HealthySnapshot {
           enabled: true,
           identifier: EXPECTED.btmIdentifier,
           url: `${loginItemsHome}/Library/LaunchAgents/com.stitchgram.service.plist`,
-          executablePath: `${loginItemsHome}/Applications/StitchGram Service.app/Contents/MacOS/stitchgram-launcher`,
+          executablePath: `${loginItemsHome}/.local/libexec/StitchGram Service.app/Contents/MacOS/stitchgram-launcher`,
           normalizedExecutablePath: EXPECTED.launcherPath,
           assocBundleIds: [EXPECTED.bundleId],
           parentIdentifier: EXPECTED.btmParentId,
@@ -314,7 +314,7 @@ describe('evaluateServiceOwner', () => {
           Disposition: [enabled, allowed, not notified] (0x3)
            Identifier: 8.com.stitchgram.service
                   URL: ${loginItemsHome}/Library/LaunchAgents/com.stitchgram.service.plist
-      Executable Path: ${loginItemsHome}/Applications/StitchGram Service.app/Contents/MacOS/stitchgram-launcher
+      Executable Path: ${loginItemsHome}/.local/libexec/StitchGram Service.app/Contents/MacOS/stitchgram-launcher
     Assoc. Bundle IDs: [ com.stitchgram.service ]
     Parent Identifier: 2.com.stitchgram.service
            Generation: 3

@@ -13,7 +13,9 @@ import { PRODUCT_RELEASE_FILES } from 'stitchkit/products';
 import { notarizeMacosApp } from 'stitchkit/service-host/macos';
 import { packageSdk } from '../../shared/scripts/package-sdk';
 import { repositoryRoot } from '../src/core/paths';
-import { buildApp, packApp } from '../src/macos/app/build';
+import { buildApp, buildServiceApp, packApp } from '../src/macos/app/build';
+import { APP } from '../src/macos/app/identity';
+import { STITCHGRAM_APP } from '../src/macos/bundle';
 import { refuseBuildPath } from './build-path';
 import { type CliTarget, compileCli } from './compile-cli';
 import { releaseLicenses } from './licenses';
@@ -71,25 +73,22 @@ try {
   const { identity, appPath } = options.app
     ? await receivedApp(resolve(options.app), work)
     : await buildApp();
-  // The program carries the app in an archive, where a search does not see it.
-  refuseBuildPath(appPath);
   const rights = join(work, 'entitlements.plist');
   writeFileSync(rights, entitlements);
 
-  async function finishApp() {
-    if (notary) await notarizeMacosApp({ path: appPath, credentials: notary });
-    return packApp(appPath);
+  async function finishApp(path: string, archive: string) {
+    // The program carries the app in an archive, where a search does not see it.
+    refuseBuildPath(path);
+    if (notary) await notarizeMacosApp({ path, credentials: notary });
+    return packApp(path, archive);
   }
-  async function buildProgram(target: CliTarget, app: Promise<string>) {
+  async function buildProgram(target: CliTarget) {
     const name = programName(target);
     const outfile = join(releaseFolder, name);
-    // The app is built for Apple silicon.
     const used = await compileCli({
       outfile,
       target,
-      ...(target.platform === 'darwin' && target.architecture === 'arm64'
-        ? { app: await app }
-        : {}),
+      archives: await archivesFor(target),
     });
     refuseBuildPath(outfile);
     if (target.platform === 'darwin') {
@@ -112,12 +111,17 @@ try {
     console.log(name);
     return used;
   }
-  // Apple answers slowly, so only the program that carries the app waits for the app.
-  const app = finishApp();
-  const [, ...used] = await Promise.all([
-    app,
-    ...targets.map((target) => buildProgram(target, app)),
-  ]);
+  // Apple answers slowly, so a program waits only for the apps that it carries.
+  const app = finishApp(appPath, APP.archive);
+  const service = buildServiceApp(identity).then((path) =>
+    finishApp(path, STITCHGRAM_APP.archive),
+  );
+  /** The app is built for Apple silicon, the app of the service for every Mac. */
+  async function archivesFor({ platform, architecture }: CliTarget) {
+    if (platform !== 'darwin') return [];
+    return Promise.all(architecture === 'arm64' ? [service, app] : [service]);
+  }
+  const [, , ...used] = await Promise.all([app, service, ...targets.map(buildProgram)]);
   const inputs = new Set(used.flat());
   const sdk = await packageSdk(join(work, 'sdk'), undefined, true);
   copyFileSync(join(work, 'sdk', sdk.archive), join(releaseFolder, sdk.archive));
