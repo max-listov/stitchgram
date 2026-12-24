@@ -13,6 +13,7 @@ import { compileCli } from './compile-cli';
 import { releaseLicenses } from './licenses';
 import { notaryKey } from './notarize';
 import { LICENSES, programName, releaseAssets, systems } from './release-files';
+import { missingMachine } from './release-run';
 import { requireFreeOrSame, sdkSubject } from './sdk-release';
 
 const root = mkdtempSync(join(tmpdir(), 'stitchgram-release-test-'));
@@ -188,4 +189,23 @@ test('npm gets only the public archive of its own version, and an occupied versi
   await expect(
     requireFreeOrSame(subject, registry(new Uint8Array([1, 2, 3]))),
   ).rejects.toThrow('Raise sdk.version');
+});
+
+test('only a release without a machine is repeated', () => {
+  const lost =
+    'The job was not acquired by Runner of type hosted even after multiple attempts';
+  const state = (...conclusions: string[]) => ({
+    status: 'completed',
+    conclusion: 'failure',
+    jobs: conclusions.map((conclusion) => ({
+      name: 'build',
+      status: 'completed',
+      conclusion,
+    })),
+  });
+  expect(missingMachine(state('success', 'cancelled'), lost)).toBe(true);
+  expect(missingMachine(state('failure', 'cancelled'), lost)).toBe(false);
+  expect(missingMachine(state('success', 'cancelled'), 'Cancelled by a person')).toBe(
+    false,
+  );
 });

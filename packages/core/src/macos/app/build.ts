@@ -1,4 +1,4 @@
-import { readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runNativeCommand } from 'stitchkit/process';
@@ -82,17 +82,14 @@ export async function buildApp(options: { dev?: boolean; identity?: string } = {
 }
 
 /** Packs the signed app into the archive that the macOS CLI carries. */
-export async function packApp(): Promise<string> {
+export async function packApp(
+  appPath = join(buildDirectory, `${APP.name}.app`),
+): Promise<string> {
+  mkdirSync(buildDirectory, { recursive: true });
   rmSync(appArchive, { force: true });
   const { exitCode, stderr } = await runNativeCommand({
     executable: '/usr/bin/ditto',
-    args: [
-      '-c',
-      '-k',
-      '--keepParent',
-      join(buildDirectory, `${APP.name}.app`),
-      appArchive,
-    ],
+    args: ['-c', '-k', '--keepParent', appPath, appArchive],
     envPolicy: 'ambient',
     ownerLoss: 'terminate',
     timeoutMs: 60_000,

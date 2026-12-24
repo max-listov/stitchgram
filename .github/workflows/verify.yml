@@ -5,6 +5,11 @@ on:
     branches: [ main ]
   pull_request:
   workflow_call:
+    inputs:
+      without-app:
+        description: The app was checked on the Mac that built it.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,6 +33,7 @@ jobs:
       - run: bun run gate
 
   app:
+    if: ${{ !inputs.without-app }}
     # The app uses the macOS 27 SDK.
     runs-on: xcode-27
     timeout-minutes: 30

@@ -28,7 +28,7 @@ For [local SDK development](../architecture/sdk.md#try-a-local-build), run `bun 
 
 `bun run app:dev -- --sign-in` opens the development app with an invented sign-in. The code `00000` and the password `wrong` are refused, and every other value is accepted. The app starts the program named in `STITCHGRAM_PROGRAM`, or the installed one when the variable is empty.
 
-`bun run build:release` builds the files of a release in `dist/release/`: a program for each platform, the [SDK](../architecture/sdk.md), the [install script](../../scripts/install.sh), and `stitchgram-licenses.txt`. It stops when npm already has this version of the SDK with other contents. Add `-- --only darwin-arm64` to build for one platform. It needs a Mac with Swift and a Developer ID identity. It publishes nothing, and it stops when a file contains a path of this computer.
+`bun run build:release` builds the files of a release in `dist/release/`: a program for each platform, the [SDK](../architecture/sdk.md), the [install script](../../scripts/install.sh), and `stitchgram-licenses.txt`. It stops when npm already has this version of the SDK with other contents. Add `-- --only darwin-arm64` to build for one platform, and `-- --app <archive>` to take a signed app from another Mac. It needs a Mac with Swift and a Developer ID identity. It publishes nothing, and it stops when a file contains a path of this computer.
 
 `bun run seal:release` then writes `manifest.json`, `SHA256SUMS` and its signature. It compiles nothing, so no compiler runs beside the key. The Ed25519 key comes from `STITCHGRAM_RELEASE_SIGNING_KEY`, or from the file named in `STITCHGRAM_RELEASE_KEY`. Its public half is in [product.ts](../../packages/shared/src/product.ts) and in the script, and any other key is refused. `devkit installable` of StitchDevKit writes and signs the manifest and the checksums, and its `verify` command checks a finished folder. After a change of the script, run `devkit installable prove` in a container without a network: it starts the script for real.
 
@@ -41,16 +41,25 @@ STITCHGRAM_RELEASE=http://127.0.0.1:8931 sh scripts/install.sh
 
 ## How a release is made
 
-A tag `v<version>` starts the [release workflow](../../.github/workflows/release.yml).
+On a Mac with Apple silicon, Xcode 27 and the Developer ID identity, commit the new version, push `main` and run:
 
-1. The tag must equal [version.ts](../../packages/core/src/core/version.ts), and the full check must pass. A tag cannot be moved or deleted, so a release that fails gets the next version.
-2. A Mac builds the programs and the app, signs them, and Apple notarizes them.
+```sh
+bun packages/core/scripts/release.ts            # publishes the version of version.ts
+bun packages/core/scripts/release.ts --trial    # everything except the publication
+```
+
+The [script](../../packages/core/scripts/release.ts) checks, builds and signs the app on this Mac. It puts the archive in a draft on GitHub, writes the SHA-256 of the archive into the tag `v<version>` and pushes the tag. Then it follows the [release workflow](../../.github/workflows/release.yml) and repeats a job when GitHub has no machine for it.
+
+The app is built here because only the app needs Xcode 27, and GitHub often has no free Mac with Apple silicon. Everything else runs on Macs with Intel processors and on Linux.
+
+1. The tag must equal [version.ts](../../packages/core/src/core/version.ts), and the full check must pass. The tag names the app, and an archive with another checksum stops the release. A tag cannot be moved or deleted, so a release that fails gets the next version.
+2. A Mac checks the version and the signature of the app, builds and signs the programs, and Apple notarizes all of them.
 3. A separate job without a build signs the checksums. Only this job has the key of the releases.
-4. The signed files are installed on four clean systems.
+4. The signed files are installed on clean systems: a Mac with an Intel processor, and Linux on x64 and arm64.
 5. The release is published.
 6. The SDK of the release goes to npm, if its version is new.
 
-Started by hand, the workflow does the first four steps and publishes nothing.
+A clean Mac with Apple silicon also installs the files. The publication does not wait for it, because this machine can be missing for a long time.
 
 | Environment | Secret | Content |
 | --- | --- | --- |

@@ -1,4 +1,5 @@
 # A tag builds, signs, tries and publishes a release. A run by hand does the same without the publication.
+# packages/core/scripts/release.ts starts both. It builds the app, because GitHub seldom has a Mac with Xcode 27.
 # The key of the releases is only in the job `seal`, which compiles nothing.
 name: Release
 
@@ -6,6 +7,11 @@ on:
   push:
     tags: [ "v*" ]
   workflow_dispatch:
+    inputs:
+      app:
+        description: The SHA-256 of the signed app in the draft app-<SHA-256>
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -28,11 +34,41 @@ jobs:
   verify:
     needs: version
     uses: ./.github/workflows/verify.yml
+    with:
+      without-app: true
+
+  # Only a token that can write sees a draft. So this job runs none of our code.
+  app:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Take the app that the tag names
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APP: ${{ inputs.app }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)
+            APP=$(gh api "repos/$GH_REPO/git/tags/$tag" --jq .message | sed -n 's/^App: //p')
+          fi
+          printf '%s\n' "$APP" | grep -qxE '[0-9a-f]{64}' || { echo "::error::There is no SHA-256 of the app"; exit 1; }
+          gh release download "app-$APP" --pattern StitchGram.app.zip
+          echo "$APP  StitchGram.app.zip" | sha256sum --check --strict
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app
+          path: StitchGram.app.zip
+          if-no-files-found: error
+          retention-days: 3
 
   build:
-    needs: version
-    runs-on: xcode-27
-    timeout-minutes: 90
+    needs: app
+    runs-on: macos-26-intel
+    timeout-minutes: 60
     environment: release-build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,6 +78,10 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app
+          path: received
       - name: Import the signing identity
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -53,7 +93,7 @@ jobs:
           STITCHGRAM_NOTARY_KEY: ${{ runner.temp }}/notary.p8
           STITCHGRAM_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           STITCHGRAM_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
-        run: bun run build:release
+        run: bun run build:release --app "$GITHUB_WORKSPACE/received/StitchGram.app.zip"
       - name: Forget the signing identity
         if: always()
         run: |
@@ -100,8 +140,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: [ xcode-27, macos-26-intel, ubuntu-24.04, ubuntu-24.04-arm ]
+        system: [ macos-26-intel, ubuntu-24.04, ubuntu-24.04-arm ]
     runs-on: ${{ matrix.system }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sealed
+          path: sealed
+      - run: sh scripts/ci/try-release.sh sealed
+
+  # The publication does not wait for this Mac, because GitHub often has none.
+  try-apple-silicon:
+    needs: seal
+    runs-on: xcode-27
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
