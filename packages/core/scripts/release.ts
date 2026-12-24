@@ -74,7 +74,13 @@ async function cleanCopy(commit: string, work: string): Promise<string> {
 
 const built = z.object({ archive: z.string() });
 async function signedApp(copy: string) {
-  const report = await runIn(copy, 'bun', 'packages/core/scripts/app.ts', 'build');
+  const report = await runIn(
+    copy,
+    'bun',
+    'packages/core/scripts/app.ts',
+    'build',
+    '--release',
+  );
   const { archive } = built.parse(JSON.parse(report));
   const sha256 = await sha256Of(archive);
   say(`The app is built and signed: ${sha256}`);

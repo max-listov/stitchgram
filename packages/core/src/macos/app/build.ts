@@ -11,7 +11,8 @@ import { macosAppSources } from 'stitchkit-macos';
 import { repositoryRoot } from '../../core/paths';
 import { stitchGramVersion } from '../../core/version';
 import { environment } from '../../env';
-import { readStitchGramIconSource, STITCHGRAM_APP } from '../bundle';
+import { STITCHGRAM_APP } from '../bundle';
+import { originOf } from '../tree-build';
 import { agentIcons } from './agent-icons';
 import { APP } from './identity';
 import { swiftClient } from './swift-client';
@@ -32,12 +33,14 @@ const appSources = () => [...swiftFiles('Sources'), ...macosAppSources()];
 const generated = () => ({ ...swiftClient(), 'AgentMarks.swift': agentIcons() });
 const STRICT = ['-warnings-as-errors'];
 
-/** Compiles a program that uses the app's sources: its checks or its screenshots. */
-export async function compileHelper(kind: 'Tests' | 'Snapshots'): Promise<string> {
+export const testSources = () => swiftFiles('Tests');
+
+/** Compiles a program that uses the app's sources, such as its checks. */
+export async function compileWithApp(kind: string, sources: string[]): Promise<string> {
   const outputPath = join(buildDirectory, `StitchGram${kind}`);
   await buildSwiftProgram({
     outputPath,
-    sources: [...appSources(), ...swiftFiles(kind)],
+    sources: [...appSources(), ...sources],
     generated: generated(),
     architectures: ['arm64'],
     configuration: 'debug',
@@ -47,7 +50,10 @@ export async function compileHelper(kind: 'Tests' | 'Snapshots'): Promise<string
   return outputPath;
 }
 
-export async function buildApp(options: { dev?: boolean; identity?: string } = {}) {
+export async function buildApp(
+  options: { dev?: boolean; identity?: string; release?: boolean } = {},
+) {
+  const origin = originOf(options);
   const identity = await resolveSigningIdentity(
     options.identity ? { identity: options.identity } : {},
   );
@@ -60,7 +66,7 @@ export async function buildApp(options: { dev?: boolean; identity?: string } = {
     version: stitchGramVersion,
     presence: 'menu-bar',
     minimumSystemVersion: APP.minimumSystem,
-    icon: readStitchGramIconSource(),
+    icon: origin.icon,
     program: {
       kind: 'swift',
       sources: appSources(),
@@ -70,6 +76,7 @@ export async function buildApp(options: { dev?: boolean; identity?: string } = {
       flags: STRICT,
     },
     infoPlist: {
+      ...origin.infoPlist,
       NSLocalNetworkUsageDescription:
         'StitchGram can show a service that runs on another computer in your network.',
       // The service address can be plain HTTP on a private network.
@@ -81,7 +88,11 @@ export async function buildApp(options: { dev?: boolean; identity?: string } = {
 }
 
 /** Builds the app of the service. It starts the installed program, and one build fits every Mac and home folder. */
-export async function buildServiceApp(identity: string): Promise<string> {
+export async function buildServiceApp(
+  identity: string,
+  options: { release?: boolean } = {},
+): Promise<string> {
+  const origin = originOf(options);
   const { appPath } = await buildMacosApp({
     outputDirectory: buildDirectory,
     name: STITCHGRAM_APP.name,
@@ -89,9 +100,9 @@ export async function buildServiceApp(identity: string): Promise<string> {
     version: STITCHGRAM_APP.version,
     presence: 'background',
     minimumSystemVersion: APP.minimumSystem,
-    icon: readStitchGramIconSource(),
+    icon: origin.icon,
     program: { kind: 'launcher' },
-    infoPlist: STITCHGRAM_APP.infoPlist,
+    infoPlist: { ...STITCHGRAM_APP.infoPlist, ...origin.infoPlist },
     signing: { identity },
   });
   return appPath;

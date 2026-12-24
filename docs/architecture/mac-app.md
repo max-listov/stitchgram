@@ -23,7 +23,7 @@ stitchgram app status
 stitchgram app uninstall          # the service, profiles and journal stay
 ```
 
-From a checkout, `bun run app:install` builds and installs in one step, and `bun run build:cli -- --with-app` builds a program with the app inside. Both need Swift and a Developer ID identity. The app goes to `~/Applications/StitchGram.app` and needs macOS 14 or later on Apple silicon. The installer accepts only an app with the developer signature of the program that installs it, and checks this before the running version quits. It refuses to replace another product at that path.
+From a checkout, `bun run app:install` builds and installs in one step, and `bun run build:cli -- --with-app` builds a program with the app inside. Both need Swift and a Developer ID identity. An app that a checkout built has [the DEV icon](../brand/app-icon-dev.png), and Service shows DEV next to its version. The app of the service, StitchGram Service, has the same icon. Only a release has [the ordinary icon](../brand/app-icon.png). The app goes to `~/Applications/StitchGram.app` and needs macOS 14 or later on Apple silicon. The installer accepts only an app with the developer signature of the program that installs it, and checks this before the running version quits. It refuses to replace another product at that path.
 
 **An update keeps the app as it was.** An app that runs without a window comes back in the menu bar only.
 
@@ -132,12 +132,8 @@ The app is [Swift](../../macos/StitchGramApp/Sources) on AppKit and SwiftUI, wit
 ```sh
 bun run app:check     # app logic and its requests to the fixture service
 bun run app:dev       # a separate development app with invented data, -- --sign-in for the sign-in
-bun run --cwd packages/core app:snapshot "$OUTPUT_DIR"
-bun run --cwd packages/core app:snapshot "$OUTPUT_DIR" --screen
 ```
 
-`app:dev` and `app:snapshot` use a [fixture service](../../packages/core/scripts/fixture-service.ts) and a [fixture program](../../packages/core/scripts/fixture-program.ts). They never touch the account or saved profiles.
-
-Without `--screen`, the snapshots are for layout checks only. They have no glass, shadows or accent colors. With `--screen`, the command makes the four pictures of the README. It covers a part of the main screen for a few seconds and photographs the live windows over a backdrop. It waits until nobody types and no other program keeps a small window over the scene. It takes the keyboard for a moment and gives it back. The terminal needs the Screen Recording permission.
+Both use a [fixture service](../../packages/core/scripts/fixture-service.ts) and a [fixture program](../../packages/core/scripts/fixture-program.ts). They never touch the account or saved profiles.
 
 The views of the window and the panel exist only while they are open. The history goes with the window. The panel and the window share one connection. When the service stops, the app keeps the last list, shows the state and reconnects.

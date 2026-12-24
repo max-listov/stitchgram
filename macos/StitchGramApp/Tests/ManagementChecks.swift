@@ -74,6 +74,7 @@ extension Checks {
     func found(_ first: String, _ environment: [String: String] = [:]) -> Tool.Place? {
       Tool.find(["ProgramArguments": [first], "EnvironmentVariables": environment], home: home)
     }
+    expect(AppIdentity.versionText(tree: true).contains("DEV") && AppIdentity.versionText(tree: false) == AppIdentity.version, "only a build of the tree is called DEV")
     expect(Tool.find(nil, home: home)?.program.path == installed, "without a service the installed program sets it up")
     expect(found(installed) == .init(program: URL(filePath: installed)), "an older installed service is managed")
     expect(found("/opt/launcher") == nil, "an older service of a checkout is not mistaken for the installed program")

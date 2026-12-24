@@ -16,6 +16,7 @@ import { repositoryRoot } from '../src/core/paths';
 import { buildApp, buildServiceApp, packApp } from '../src/macos/app/build';
 import { APP } from '../src/macos/app/identity';
 import { STITCHGRAM_APP } from '../src/macos/bundle';
+import { refuseTreeBuild } from '../src/macos/tree-build';
 import { refuseBuildPath } from './build-path';
 import { type CliTarget, compileCli } from './compile-cli';
 import { releaseLicenses } from './licenses';
@@ -72,13 +73,14 @@ const work = mkdtempSync(join(tmpdir(), 'stitchgram-release-'));
 try {
   const { identity, appPath } = options.app
     ? await receivedApp(resolve(options.app), work)
-    : await buildApp();
+    : await buildApp({ release: true });
   const rights = join(work, 'entitlements.plist');
   writeFileSync(rights, entitlements);
 
   async function finishApp(path: string, archive: string) {
     // The program carries the app in an archive, where a search does not see it.
     refuseBuildPath(path);
+    await refuseTreeBuild(path);
     if (notary) await notarizeMacosApp({ path, credentials: notary });
     return packApp(path, archive);
   }
@@ -113,7 +115,7 @@ try {
   }
   // Apple answers slowly, so a program waits only for the apps that it carries.
   const app = finishApp(appPath, APP.archive);
-  const service = buildServiceApp(identity).then((path) =>
+  const service = buildServiceApp(identity, { release: true }).then((path) =>
     finishApp(path, STITCHGRAM_APP.archive),
   );
   /** The app is built for Apple silicon, the app of the service for every Mac. */

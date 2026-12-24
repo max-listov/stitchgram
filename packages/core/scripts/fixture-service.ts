@@ -3,12 +3,12 @@
  * and live interfaces for app development, screenshots and service checks.
  *
  * The data tells one story. One account has work chats and a family chat. Claude works in the first
- * ones and cannot open the last one. Codex tests a support bot. Every picture in fixture-photos is generated.
+ * ones and cannot open the last one. Codex tests a support bot.
  *
  * FIXTURE_PORT, FIXTURE_TOKEN and FIXTURE_STATE select the listener, key and data directory.
  * FIXTURE_LIVE=1 adds a call every few seconds. FIXTURE_ANY_APP=1 lets a development app
  * change the people list. Without it only the installed app can, as in the real service.
- * FIXTURE_HOST replaces the name of this computer in screenshots.
+ * FIXTURE_HOST replaces the name of this computer, and FIXTURE_PHOTOS is a folder with a photo for each chat.
  * FIXTURE_ACCOUNTS=3 adds two more Telegram accounts: one for work, and one that is signed out.
  */
 
@@ -45,6 +45,7 @@ const env = z
     FIXTURE_ANY_APP: z.literal('1').optional(),
     FIXTURE_ACCOUNTS: z.literal('3').optional(),
     FIXTURE_HOST: z.string().min(1).optional(),
+    FIXTURE_PHOTOS: z.string().min(1).optional(),
   })
   .parse(environment);
 if (env.FIXTURE_STATE) mkdirSync(env.FIXTURE_STATE, { recursive: true, mode: 0o700 });
@@ -131,11 +132,9 @@ const photos: Record<string, string> = {
   [shop.id]: 'shop',
 };
 const photo = async (id: string) =>
-  photos[id]
+  env.FIXTURE_PHOTOS && photos[id]
     ? Buffer.from(
-        await Bun.file(
-          join(import.meta.dir, 'fixture-photos', `${photos[id]}.jpg`),
-        ).bytes(),
+        await Bun.file(join(env.FIXTURE_PHOTOS, `${photos[id]}.jpg`)).bytes(),
       ).toString('base64')
     : null;
 

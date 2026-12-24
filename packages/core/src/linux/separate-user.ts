@@ -202,11 +202,17 @@ export async function separateUser({
   }
 }
 
-/** Runs StitchGram as its own user. Only an administrator gets past `sudo`. */
+/**
+ * Runs StitchGram as its own user. Only an administrator gets past `sudo`. Without the program the command is
+ * useless, and other users would take it for a service that is still there, so it goes with the program.
+ */
 const ownerCommand = ({ name, uid, home }: SystemUser) => `#!/bin/sh
 # Runs StitchGram as the user ${name}, who owns the sign-in: ${SEPARATE_COMMAND.split('/').at(-1)} status
 [ "$(id -u)" = 0 ] || exec sudo -- "$0" "$@"
-exec /usr/sbin/runuser -u ${name} -- /usr/bin/env -i -C / HOME=${home} USER=${name} \\
+/usr/sbin/runuser -u ${name} -- /usr/bin/env -i -C / HOME=${home} USER=${name} \\
   PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin XDG_RUNTIME_DIR=/run/user/${uid} \\
   TERM="\${TERM:-dumb}" LANG="\${LANG:-C.UTF-8}" SSH_CONNECTION="\${SSH_CONNECTION:-}" ${program(home)} "$@"
+code=$?
+[ -e ${program(home)} ] || rm -f ${SEPARATE_COMMAND}
+exit "$code"
 `;

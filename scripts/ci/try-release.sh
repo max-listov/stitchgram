@@ -55,6 +55,7 @@ if [ "$(uname -s)" = Linux ]; then
   expect '"ownInstallation":false' "$("$program" status --brief --json | tr -d ' ')"
   expect 'Permission denied' "$(ls /var/lib/stitchgram 2>&1 || true)"
   expect '/var/lib/stitchgram/.local/bin/stitchgram' "$(stitchgram-owner uninstall --json)"
+  [ ! -e /usr/local/bin/stitchgram-owner ] || { echo "stitchgram-owner is still there." >&2; exit 1; }
 fi
 expect "$program" "$("$program" uninstall --json)"
 for path in "$program" "$HOME/.local/libexec/StitchGram Service.app" "$HOME/Library/LaunchAgents/com.stitchgram.service.plist"; do

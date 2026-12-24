@@ -125,7 +125,6 @@ stitchgram-owner uninstall
 sudo loginctl disable-linger stitchgram
 sudo systemctl stop "user@$(id -u stitchgram).service"
 sudo userdel --remove stitchgram
-sudo rm /usr/local/bin/stitchgram-owner
 ```
 
 ## Run from the source

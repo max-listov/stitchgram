@@ -18,7 +18,6 @@
     "build:release": "bun run scripts/build-release.ts",
     "seal:release": "bun run scripts/seal-release.ts",
     "app:check": "bun run scripts/app.ts check",
-    "app:snapshot": "bun run scripts/app.ts snapshot",
     "app:dev": "bun run scripts/app.ts dev",
     "app:build": "bun run scripts/app.ts build",
     "app:install": "bun run scripts/app.ts install",

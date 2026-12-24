@@ -31,6 +31,7 @@ struct ServiceView: View {
       if store.managesLocalService { ThisMacSection(store: store) }
       ConnectionsSection(store: store)
       SwiftUI.Section {
+        LabeledContent("Version", value: AppIdentity.versionText())
         Toggle("Open at login", isOn: Binding(get: { login.state == .on }, set: setLogin))
           .disabled(login.state == .notInstalled)
         if login.state == .needsApproval {

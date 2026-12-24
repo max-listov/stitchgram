@@ -4,6 +4,9 @@ enum AppIdentity {
   static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "StitchGram"
   static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
   static let isDevelopment = Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true
+  /// Every build has this mark and the DEV icon. Only a release leaves the mark out and has the ordinary icon.
+  static let isTreeBuild = Bundle.main.object(forInfoDictionaryKey: "StitchGramTreeBuild") as? Bool == true
+  static func versionText(tree: Bool = isTreeBuild) -> String { tree ? "\(version) · DEV, from the source folder" : version }
 
   static let blue = NSColor(name: nil) { appearance in
     appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -40,9 +43,6 @@ enum AppIdentity {
 /// The app shows a Dock icon only while its window is open.
 @MainActor
 enum DockPresence {
-  static func show() {
-    StitchApp.showInDock()
-    if AppIdentity.isDevelopment { NSApp.dockTile.badgeLabel = "DEV" }
-  }
+  static func show() { StitchApp.showInDock() }
   static func hide() { StitchApp.hideInDock() }
 }

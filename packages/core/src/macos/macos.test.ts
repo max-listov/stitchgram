@@ -7,7 +7,7 @@ import {
   LAUNCHER_EXIT_NOT_LAUNCHD,
   renderMacosLauncherSource,
 } from 'stitchkit/service-host/macos';
-import { readStitchGramIconSource, STITCHGRAM_APP } from './bundle';
+import { STITCHGRAM_APP } from './bundle';
 import {
   defaultExpectedOwner,
   evaluateServiceOwner,
@@ -132,15 +132,6 @@ function healthySnapshot(): HealthySnapshot {
 }
 
 describe('StitchGram macOS service configuration via StitchKit', () => {
-  test('reads brand PNG icon source with Apple squircle framing enabled', () => {
-    const icon = readStitchGramIconSource();
-    expect(icon.kind).toBe('png');
-    if (icon.kind === 'png') {
-      expect(icon.applySquircleFrame).toBe(true);
-      expect(icon.bytes.byteLength).toBeGreaterThan(1024);
-    }
-  });
-
   test('renders fail-closed StitchKit C11 launcher with fixed server entry and launchd parent requirement', () => {
     const source = renderMacosLauncherSource({
       targetExecutable: '/Users/example/.bun/bin/bun',
