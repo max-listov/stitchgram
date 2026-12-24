@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { readLaunchdPlist } from 'stitchkit/service-host';
 import { programPath } from '../host/service';
 import { fakeLaunchd } from '../testing/fake-launchd';
+import { defaultBundlePaths } from './bundle';
 import { LEGACY_DEVKIT_LABEL, type MacInstallation, macServiceManager } from './launchd';
 
 const mac = test.if(process.platform === 'darwin');
@@ -31,8 +32,7 @@ afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 const agent = (label = 'com.stitchgram.service') =>
   join(home, 'Library', 'LaunchAgents', `${label}.plist`);
-const launcherPath = () =>
-  join(home, 'Applications/StitchGram Service.app/Contents/MacOS/stitchgram-launcher');
+const launcherPath = () => defaultBundlePaths(home).launcherPath;
 
 /** The installed program of a Mac in a temporary folder. */
 const installed = (changes: Partial<MacInstallation> = {}) =>

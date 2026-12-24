@@ -76,6 +76,8 @@ export async function installApp(
       source,
       teamIdentifier: team,
       open,
+      // An app that runs without a window comes back without one.
+      quietArgs: ['--menu-only'],
     }).catch(explained);
     const action: 'installed' | 'updated' | 'unchanged' =
       state === 'current' ? 'unchanged' : state;

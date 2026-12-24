@@ -1,0 +1,15 @@
+{
+  "schema": "package-preview/v1",
+  "name": "stitchkit-macos",
+  "version": "0.1.0",
+  "archive": "vendor/stitchkit-macos/stitchkit-macos-preview-f3ab31dc5e82.tgz",
+  "sha256": "f3ab31dc5e82b1c57143f0e3de4d8142e92c02bfe7c9dd8d621335a6090a2bbf",
+  "npmVersion": "0.1.0",
+  "declaredSpecs": {
+    "packages/core/package.json": "0.1.0"
+  },
+  "source": {
+    "kind": "archive"
+  },
+  "installedAt": "2026-12-24T05:27:00.695Z"
+}

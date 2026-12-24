@@ -20,18 +20,16 @@ export const STITCHGRAM_APP = {
   iconBackground: '#EBF5FF',
 } as const;
 
+/** The only place that knows where the launcher of the service stands. */
 export interface BundlePaths {
-  appsDir: string;
   appPath: string;
   launcherPath: string;
   avatarPngPath: string;
 }
 
 export function defaultBundlePaths(home = homedir()): BundlePaths {
-  const appsDir = join(home, 'Applications');
-  const appPath = join(appsDir, `${STITCHGRAM_APP.name}.app`);
+  const appPath = join(home, 'Applications', `${STITCHGRAM_APP.name}.app`);
   return {
-    appsDir,
     appPath,
     launcherPath: join(appPath, 'Contents', 'MacOS', STITCHGRAM_APP.executable),
     avatarPngPath: join(repositoryRoot, 'docs', 'brand', 'avatar.png'),
@@ -55,15 +53,11 @@ export function readStitchGramIconSource(
 export async function ensureStitchGramAppBundle(options: {
   bunPath: string;
   workingDirectory: string;
-  appsDir?: string;
   identity?: string | null;
   expectedTeamId?: string;
   force?: boolean;
 }): Promise<EnsureSignedBundleResult & { launcherPath: string }> {
-  const defaults = defaultBundlePaths();
-  const appsDir = options.appsDir ?? defaults.appsDir;
-  const bundlePath = join(appsDir, `${STITCHGRAM_APP.name}.app`);
-  const launcherPath = join(bundlePath, 'Contents', 'MacOS', STITCHGRAM_APP.executable);
+  const { appPath: bundlePath, launcherPath, avatarPngPath } = defaultBundlePaths();
 
   const result = await ensureSignedBundle({
     bundlePath,
@@ -79,7 +73,7 @@ export async function ensureStitchGramAppBundle(options: {
       NSLocalNetworkUsageDescription:
         'StitchGram serves its local Telegram account API on this Mac.',
     },
-    icon: readStitchGramIconSource(defaults.avatarPngPath),
+    icon: readStitchGramIconSource(avatarPngPath),
     launcher: {
       targetExecutable: options.bunPath,
       fixedArgs: [serverEntry],

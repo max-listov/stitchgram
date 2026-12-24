@@ -42,5 +42,9 @@
     "stitchdevkit": "0.328.0",
     "typescript": "^7.1.2"
   },
-  "packageManager": "bun@1.4.5"
+  "packageManager": "bun@1.4.5",
+  "overrides": {
+    "stitchkit-macos": "file:./vendor/stitchkit-macos/stitchkit-macos-preview-f3ab31dc5e82.tgz",
+    "stitchkit": "file:./vendor/stitchkit/stitchkit-preview-4aeeb2613db8.tgz"
+  }
 }

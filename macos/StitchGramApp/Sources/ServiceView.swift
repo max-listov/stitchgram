@@ -1,11 +1,10 @@
-import ServiceManagement
 import SwiftUI
 
 struct ServiceView: View {
   let store: ServiceStore
   /// Opens Access with the keys of this account.
   let openAccess: (String) -> Void
-  @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
+  @State private var login = StitchLoginItem()
   @State private var loginFailure: String?
 
   var body: some View {
@@ -32,7 +31,13 @@ struct ServiceView: View {
       if store.managesLocalService { ThisMacSection(store: store) }
       ConnectionsSection(store: store)
       SwiftUI.Section {
-        Toggle("Open at login", isOn: Binding(get: { opensAtLogin }, set: setLogin))
+        Toggle("Open at login", isOn: Binding(get: { login.state == .on }, set: setLogin))
+          .disabled(login.state == .notInstalled)
+        if login.state == .needsApproval {
+          LabeledContent {
+            Button("Open Settings") { StitchLoginItem.openSettings() }
+          } label: { Text("macOS does not open this app at login").foregroundStyle(.orange) }
+        }
         if let loginFailure { FailureLine(text: loginFailure) }
         Toggle("Notify about problems", isOn: Binding(get: { store.notifier.isOn }, set: { store.notifier.set($0) }))
         if store.notifier.isOn, store.notifier.isBlocked {
@@ -45,16 +50,21 @@ struct ServiceView: View {
       }
     }
     .formStyle(.grouped)
-    .onAppear { store.notifier.refresh() }
-    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in store.notifier.refresh() }
+    .onAppear(perform: refresh)
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+  }
+
+  /// Both switches can also change in System Settings.
+  private func refresh() {
+    login.refresh()
+    store.notifier.refresh()
   }
 
   private func setLogin(_ on: Bool) {
     do {
-      if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+      try login.set(on)
       loginFailure = nil
     } catch { loginFailure = error.localizedDescription }
-    opensAtLogin = SMAppService.mainApp.status == .enabled
   }
 }
 

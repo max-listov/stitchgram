@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 /// Checks without a test framework, so a build needs only the Swift compiler.
@@ -52,6 +53,7 @@ enum Checks {
     try freedom()
     links()
     panel()
+    try login()
     agents()
     await photos()
     try await tool()
@@ -487,6 +489,30 @@ enum Checks {
     }
     let item = app.quitItems(windowIsOpen: false).first?.submenu?.items.first
     expect(item?.title == "Quit Completely" && item?.target === app, "Quit Completely is in the options")
+  }
+
+  /// The start turns the login item on once. After that only the person decides, also after an update.
+  @MainActor static func login() throws {
+    let suite = "StitchGramChecks.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var status = SMAppService.Status.notRegistered
+    var relaunches = true
+    var system = StitchLoginItem.System(
+      status: { status }, register: { status = .enabled }, unregister: { status = .notRegistered },
+      disableRelaunch: { relaunches = false },
+      bundle: URL.applicationDirectory.appending(path: "StitchGram.app"), defaults: defaults)
+    let first = StitchLoginItem(system: system)
+    first.startQuietly()
+    expect(first.state == .on && !relaunches, "the first start turns the login item on, and macOS does not reopen the window")
+    try first.set(false)
+    let updated = StitchLoginItem(system: system)
+    updated.startQuietly()
+    expect(updated.state == .off, "an update leaves the login item off")
+    try updated.set(true)
+    expect(StitchLoginItem(system: system).state == .on, "the person can turn it on again")
+    system.bundle = URL(filePath: "/Volumes/Build/StitchGram.app")
+    expect(StitchLoginItem(system: system).state == .notInstalled, "a build outside Applications has no login item")
   }
 
   static func panel() {

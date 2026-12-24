@@ -25,6 +25,10 @@ stitchgram app uninstall          # the service, profiles and journal stay
 
 From a checkout, `bun run app:install` builds and installs in one step, and `bun run build:cli -- --with-app` builds a program with the app inside. Both need Swift and a Developer ID identity. The app goes to `~/Applications/StitchGram.app` and needs macOS 14 or later on Apple silicon. The installer accepts only an app with the developer signature of the program that installs it, and checks this before the running version quits. It refuses to replace another product at that path.
 
+**An update keeps the app as it was.** An app that runs without a window comes back in the menu bar only.
+
+**At login** the app appears in the menu bar without a window, also when its window was open before the restart. The first start of the installed app turns **Open at login** on in Service. After that only you change it, there or in System Settings.
+
 The archive is signed and not notarized. The CLI installs it without a warning. For a copy that people download in a browser, notarize it first.
 
 ## Sign in
@@ -112,7 +116,7 @@ A record links to all activity of its caller, to all activity in its chat, and t
 | | Service | App |
 | --- | --- | --- |
 | Bundle | `StitchGram Service.app`, `com.stitchgram.service` | `StitchGram.app`, `com.stitchgram.app` |
-| Started by | launchd | The user, or macOS at login when the user turns that on |
+| Started by | launchd | The user, or macOS at login unless the user turns that off |
 | Owns | Telegram session, authorization, journal | Window state and the selected connection |
 
 - The app reads the [profiles](../guide/service.md#profiles), and the StitchGram program writes them. The app skips bot keys and keys for chosen chats, because they cannot open the journal. A profile for a service on another computer works the same way.
@@ -123,7 +127,7 @@ A record links to all activity of its caller, to all activity in its chat, and t
 
 ## Source
 
-The app is [Swift](../../macos/StitchGramApp/Sources) on AppKit and SwiftUI, without a web view. The menu bar panel and the two ways to quit come from `stitchkit-macos`, which other menu bar apps share. The build [generates its network client](../../packages/core/src/macos/app/swift-client.ts) from the Zod contracts, so a contract change that breaks the app fails the build. An outcome that a newer service adds is shown as unknown instead of failing the list.
+The app is [Swift](../../macos/StitchGramApp/Sources) on AppKit and SwiftUI, without a web view. The menu bar panel, the start at login and the two ways to quit come from `stitchkit-macos`, which other menu bar apps share. The build [generates its network client](../../packages/core/src/macos/app/swift-client.ts) from the Zod contracts, so a contract change that breaks the app fails the build. An outcome that a newer service adds is shown as unknown instead of failing the list.
 
 ```sh
 bun run app:check     # app logic and its requests to the fixture service

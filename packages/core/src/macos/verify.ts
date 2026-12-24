@@ -7,7 +7,7 @@ import type {
 } from 'stitchkit/service-host/macos';
 import { repositoryRoot } from '../core/paths';
 import { serverEntry, servicePort } from '../host/service';
-import { STITCHGRAM_APP } from './bundle';
+import { defaultBundlePaths, STITCHGRAM_APP } from './bundle';
 import { LEGACY_DEVKIT_LABEL } from './launchd';
 
 export interface ExpectedMacServiceOwner {
@@ -26,7 +26,7 @@ export interface ExpectedMacServiceOwner {
 }
 
 export function defaultExpectedOwner(home = homedir()): ExpectedMacServiceOwner {
-  const appPath = join(home, 'Applications', `${STITCHGRAM_APP.name}.app`);
+  const { appPath, launcherPath } = defaultBundlePaths(home);
   return {
     label: STITCHGRAM_APP.label,
     btmIdentifier: `8.${STITCHGRAM_APP.label}`,
@@ -34,7 +34,7 @@ export function defaultExpectedOwner(home = homedir()): ExpectedMacServiceOwner 
     bundleId: STITCHGRAM_APP.bundleId,
     btmParentId: `2.${STITCHGRAM_APP.bundleId}`,
     appPath,
-    launcherPath: join(appPath, 'Contents', 'MacOS', STITCHGRAM_APP.executable),
+    launcherPath,
     workingDirectory: join(repositoryRoot, 'packages', 'core'),
     serverEntry: serverEntry,
     host: '127.0.0.1',

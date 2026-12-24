@@ -5,6 +5,7 @@ import AppKit
 final class GramApp {
   private let app: StitchApp
   private let store = ServiceStore()
+  private let login = StitchLoginItem()
   private lazy var window = MainWindow(store: store)
   private lazy var signIn = SignInWindow(
     onClose: { [weak self] in self?.store.connect() }, openAccess: { [weak self] in
@@ -18,6 +19,7 @@ final class GramApp {
 
   init(_ app: StitchApp) {
     self.app = app
+    login.startQuietly()
     app.leave = { [weak self] in
       self?.window.close()
       self?.signIn.close()
@@ -48,7 +50,7 @@ final class GramApp {
 
   /// The start and a click on the app in the Dock or the Finder.
   private func openByUser() {
-    if answered { open() } else { opensWindow = !CommandLine.arguments.contains("--menu-only") }
+    if answered { open() } else { opensWindow = true }
   }
 
   private func open(_ section: Section? = nil, entry: Int64? = nil) {
