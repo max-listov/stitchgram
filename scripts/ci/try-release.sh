@@ -25,22 +25,21 @@ expect "stitchgram $version" "$("$program" --version)"
 expect '"daemonState":"unconfigured"' "$("$program" status --brief --json | tr -d ' ')"
 if [ "$(uname -s)" = Darwin ]; then
   codesign --verify --strict "$program"
-  # launchd starts the program through the app of the service. Without an account the program says so and ends.
+  # launchd starts the program through the app of the service. Without an account the program says so and ends,
+  # and the installation takes the definition back. So the definition is copied while it is there.
   service="$HOME/.local/libexec/StitchGram Service.app"
-  log="$HOME/Library/Logs/stitchgram-service.log"
+  definition="$HOME/Library/LaunchAgents/com.stitchgram.service.plist"
+  seen=$(mktemp)
   mkdir -p "$HOME/.config/stitchgram"
   printf 'TG_API_ID=1\nTG_API_HASH=%032d\n' 0 > "$HOME/.config/stitchgram/.env"
   "$program" service start > /dev/null 2>&1 &
   start=$!
-  tries=0
-  until grep -qs 'There is no Telegram session yet' "$log"; do
-    tries=$((tries + 1))
-    [ "$tries" -lt 60 ] || { echo "The service did not start through its app:" >&2; cat "$log" >&2; exit 1; }
-    sleep 1
+  while kill -0 "$start" 2>/dev/null; do
+    cp "$definition" "$seen" 2>/dev/null || true
+    sleep 0.1
   done
-  kill "$start" 2>/dev/null || true
-  wait "$start" 2>/dev/null || true
-  expect "$service/Contents/MacOS/StitchGramService" "$(cat "$HOME/Library/LaunchAgents/com.stitchgram.service.plist")"
+  expect "$service/Contents/MacOS/StitchGramService" "$(cat "$seen")"
+  expect 'There is no Telegram session yet' "$(cat "$HOME/Library/Logs/stitchgram-service.log")"
   spctl --assess --type execute --verbose "$service"
   # The archive of the app is only in the program for Apple silicon.
   if [ "$(uname -m)" = arm64 ]; then
