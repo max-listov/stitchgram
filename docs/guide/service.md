@@ -93,6 +93,41 @@ The setup writes `.env`. These lines are optional, and the service reads them wh
 
 A computer has one background service. An installation refuses to change the service of another one.
 
+## Give the service its own user on Linux
+
+A program that runs as you can read your files, also the sign-in and the operator key. On Linux the service can run as the system user `stitchgram` instead. Then an agent without administrator rights sees only the address of the service and its own key. It also cannot approve its own requests, because the operator key is out of its reach.
+
+```sh
+sudo "$(command -v stitchgram)" separate_user --moveFrom "$USER" --confirm
+```
+
+This needs systemd and an [installed](#install) StitchGram. `--moveFrom` takes the account, the keys for chats and bots and the journal along. The service of that user stops, and its files are deleted when the new service answers. If it does not start, the old one continues as before. The operator key is a new one, because programs of that user could have read the previous one. Your other profiles stay where they are. Without `--moveFrom` the new user starts without an account.
+
+From then on you manage the service with `stitchgram-owner`. It takes every command of this guide, runs it as that user and asks for `sudo`:
+
+```sh
+stitchgram-owner setup              # sign in, when no account was moved
+stitchgram-owner status
+stitchgram-owner update
+stitchgram-owner issue_key --profile local --name "My agent" --chats "@telegram" --writing ask
+```
+
+Give the agent the new key in [a profile](#profiles) of its own. Two limits remain:
+
+- An agent that may use `sudo` gets everything back.
+- The service reads and writes files with its own rights. A file to send has to be readable for the user `stitchgram`, and a download has to go into a folder where that user may write.
+
+The home folder of the user is `/var/lib/stitchgram`, and only that user can open it. To remove everything, also the sign-in:
+
+```sh
+stitchgram-owner logout --confirm
+stitchgram-owner uninstall
+sudo loginctl disable-linger stitchgram
+sudo systemctl stop "user@$(id -u stitchgram).service"
+sudo userdel --remove stitchgram
+sudo rm /usr/local/bin/stitchgram-owner
+```
+
 ## Run from the source
 
 Use Bun from the repository root. The [package manifest](../../package.json) records its version. On macOS the background service of a checkout also needs a `Developer ID Application` identity in the login keychain, which comes with a paid Apple developer account. Without one, use the installed program, or `bun run start` in a terminal.

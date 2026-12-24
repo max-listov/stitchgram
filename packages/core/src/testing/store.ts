@@ -21,6 +21,19 @@ export class TestRefusal extends Error {
     super(message);
   }
 }
+const DAY = 24 * 60 * 60_000;
+/** The text of a conversation with a bot stays this long. */
+export const TEXT_KEPT = 30 * DAY;
+/** Within that time only the newest writes of a grant keep their text. Reads have a smaller limit in `finish`. */
+const WRITES_WITH_TEXT = 1_000;
+const PRUNE_EVERY = 200;
+const READS = "operation IN ('history','message','media')";
+/** An outcome that nobody knows has to be cleared up by a person, so its record stays. */
+const COMPLETED = "json_extract(result,'$.outcome') IN ('succeeded','refused')";
+/** `overview` tells from it when the grant was used last. */
+const NOT_NEWEST = 'rowid NOT IN (SELECT MAX(rowid) FROM test_actions GROUP BY grant_id)';
+const HAS_TEXT =
+  "(json_type(result,'$.messages') IS NOT NULL OR json_type(result,'$.callbackText') IS NOT NULL)";
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 type Grant = z.infer<typeof testGrant>;
 type Result = z.infer<typeof testResult>;
@@ -44,6 +57,7 @@ function pressBinding(action: ReservedAction) {
 
 export class TestStore {
   private db: Database;
+  private sincePrune = 0;
   constructor(
     path: string,
     private now: () => number = Date.now,
@@ -51,7 +65,7 @@ export class TestStore {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.db = new Database(path, { create: true });
     if (path !== ':memory:') chmodSync(path, 0o600);
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON;
       CREATE TABLE IF NOT EXISTS test_grants(id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS test_actions(grant_id TEXT NOT NULL, action_key TEXT NOT NULL, fingerprint TEXT NOT NULL, operation TEXT NOT NULL, at INTEGER NOT NULL, result TEXT NOT NULL, PRIMARY KEY(grant_id, action_key));`);
     this.db.exec(
@@ -64,6 +78,44 @@ export class TestStore {
     this.db.exec(
       "UPDATE test_actions SET result=json_set(json_remove(result,'$.media','$.navigation'),'$.code',coalesce(json_extract(result,'$.code'),'PAYLOAD_NOT_RETAINED')) WHERE json_type(result,'$.media') IS NOT NULL OR json_type(result,'$.navigation') IS NOT NULL",
     );
+    this.prune();
+    // Before version 1 a deleted text stayed in the free pages of the file.
+    if (
+      this.db.query<{ user_version: number }, []>('PRAGMA user_version').get()
+        ?.user_version === 0
+    )
+      this.db.exec('VACUUM; PRAGMA user_version=1; PRAGMA wal_checkpoint(TRUNCATE)');
+  }
+  /** Forgets old conversations. A write of a grant that still works keeps its key, so nothing is sent twice. */
+  prune() {
+    this.sincePrune = 0;
+    const before = this.now() - TEXT_KEPT;
+    const changed = this.db.transaction(() => {
+      const read = this.db
+        .query(
+          `DELETE FROM test_actions WHERE ${READS} AND ${COMPLETED} AND at<? AND ${NOT_NEWEST}`,
+        )
+        .run(before);
+      const ended = this.db
+        .query(
+          `DELETE FROM test_actions WHERE ${COMPLETED} AND at<?1 AND ${NOT_NEWEST} AND grant_id IN (
+            SELECT id FROM test_grants WHERE min(
+              coalesce(json_extract(value,'$.revokedAt'),?1), coalesce(json_extract(value,'$.expiresAt'),?1))<?1)`,
+        )
+        .run(before);
+      const text = this.db
+        .query(
+          `UPDATE test_actions SET result=json_set(json_remove(result,'$.messages','$.callbackText'),
+            '$.code',coalesce(json_extract(result,'$.code'),'PAYLOAD_NOT_RETAINED'))
+          WHERE ${HAS_TEXT} AND (at<? OR rowid IN (
+            SELECT rowid FROM (SELECT rowid, row_number() OVER (PARTITION BY grant_id ORDER BY rowid DESC) AS age
+              FROM test_actions WHERE NOT ${READS}) WHERE age>?))`,
+        )
+        .run(before, WRITES_WITH_TEXT);
+      return read.changes + ended.changes + text.changes;
+    })();
+    // The log of the database would keep what was removed.
+    if (changed > 0) this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   }
   issue(
     input: z.infer<typeof testGrantInput>,
@@ -278,9 +330,10 @@ export class TestStore {
     // Read receipts are a bounded cache; write/unknown-effect dedupe remains durable.
     this.db
       .query(
-        "DELETE FROM test_actions WHERE grant_id=? AND operation IN ('history','message','media') AND json_extract(result,'$.outcome')!='running' AND rowid NOT IN (SELECT rowid FROM test_actions WHERE grant_id=? AND operation IN ('history','message','media') AND json_extract(result,'$.outcome')!='running' ORDER BY rowid DESC LIMIT 200)",
+        `DELETE FROM test_actions WHERE grant_id=? AND ${READS} AND json_extract(result,'$.outcome')!='running' AND rowid NOT IN (SELECT rowid FROM test_actions WHERE grant_id=? AND ${READS} AND json_extract(result,'$.outcome')!='running' ORDER BY rowid DESC LIMIT 200)`,
       )
       .run(id, id);
+    if (++this.sincePrune >= PRUNE_EVERY) this.prune();
     return result;
   }
   audit(id: string) {

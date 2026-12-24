@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { testGrantInput } from '@stitchgram/shared';
-import { TestStore } from './store';
+import { TEXT_KEPT, TestStore } from './store';
 
 const input = {
   peer: '123',
@@ -288,4 +288,109 @@ test('a grant can last a year at most, or until it is revoked', () => {
   const lasts = (durationMinutes: number | null) =>
     testGrantInput.safeParse({ ...input, durationMinutes }).success;
   expect([lasts(525_600), lasts(525_601), lasts(null)]).toEqual([true, false, true]);
+});
+
+const said = (text: string) => ({
+  id: 7,
+  date: 1,
+  editDate: null,
+  text,
+  outbound: false,
+  media: null,
+  buttons: [],
+});
+
+test('conversations are forgotten after 30 days, also in the files of the database', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'tg-test-store-'));
+  const file = join(dir, 'state.sqlite');
+  let now = 10 * TEXT_KEPT;
+  const unlimited = { ...input, durationMinutes: null, maxReads: null, maxWrites: null };
+  const files = async () =>
+    Buffer.concat(
+      await Promise.all(
+        (await readdir(dir)).map(async (name) =>
+          Buffer.from(await Bun.file(join(dir, name)).bytes()),
+        ),
+      ),
+    ).toString('latin1');
+  const s = new TestStore(file, () => now);
+  try {
+    const works = s.issue(unlimited, '42', 'works', 10).grant.id;
+    const ended = s.issue({ ...unlimited, peer: '124' }, '42', 'ended', 10).grant.id;
+    for (const id of [works, ended]) {
+      s.reserve(id, 'old-read', { operation: 'history' });
+      s.finish(id, {
+        actionKey: 'old-read',
+        outcome: 'succeeded',
+        messages: [said('OLD-SECRET')],
+      });
+      s.reserve(id, 'old-click', { operation: 'click' });
+      s.finish(id, {
+        actionKey: 'old-click',
+        outcome: 'succeeded',
+        callbackText: 'OLD-ANSWER',
+      });
+      s.reserve(id, 'old-unknown', { operation: 'send' });
+      s.finish(id, { actionKey: 'old-unknown', outcome: 'unknown' });
+      s.reserve(id, 'old-running', { operation: 'send' });
+    }
+    s.revoke(ended);
+    now += TEXT_KEPT;
+    s.reserve(works, 'new-click', { operation: 'click' });
+    s.finish(works, {
+      actionKey: 'new-click',
+      outcome: 'succeeded',
+      callbackText: 'NEW-ANSWER',
+    });
+    // The limit itself still belongs to the 30 days.
+    s.prune();
+    expect(await files()).toContain('OLD-SECRET');
+
+    now += 1;
+    s.prune();
+    const left = await files();
+    expect([left.includes('OLD-SECRET'), left.includes('OLD-ANSWER')]).toEqual([
+      false,
+      false,
+    ]);
+    expect(left).toContain('NEW-ANSWER');
+    const keys = (id: string) =>
+      s
+        .audit(id)
+        .map(({ actionKey }) => actionKey)
+        .filter((key) => /^(old|new)-/.test(key))
+        .sort();
+    expect(keys(works)).toEqual(['new-click', 'old-click', 'old-running', 'old-unknown']);
+    expect(keys(ended)).toEqual(['old-running', 'old-unknown']);
+    // The press is not repeated, although its text is gone.
+    expect(s.reserve(works, 'old-click', { operation: 'click' }).existing).toEqual({
+      actionKey: 'old-click',
+      outcome: 'succeeded',
+      code: 'PAYLOAD_NOT_RETAINED',
+    });
+  } finally {
+    s.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('only the newest 1000 writes of a grant keep their text', () => {
+  const s = new TestStore(':memory:');
+  const id = s.issue({ ...input, maxWrites: null }, '42', 'fixture', 10).grant.id;
+  try {
+    for (let index = 0; index <= 1_000; index += 1) {
+      const actionKey = `click-${index}`;
+      s.reserve(id, actionKey, { operation: 'click' });
+      s.finish(id, { actionKey, outcome: 'succeeded', callbackText: 'answer' });
+    }
+    s.prune();
+    const text = (key: string) => s.receipt(id, key).receipt?.callbackText;
+    expect([text('click-0'), text('click-1'), text('click-1000')]).toEqual([
+      undefined,
+      'answer',
+      'answer',
+    ]);
+  } finally {
+    s.close();
+  }
 });

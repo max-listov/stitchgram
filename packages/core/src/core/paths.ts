@@ -14,8 +14,18 @@ export const stateRoot = standalone
   ? join(homedir(), '.config', 'stitchgram')
   : repositoryRoot;
 
+/** A service on Linux can have a system user of its own, so programs of other users cannot read the sign-in. */
+export const SEPARATE_USER = 'stitchgram';
+export const SEPARATE_HOME = '/var/lib/stitchgram';
+export const SEPARATE_COMMAND = '/usr/local/bin/stitchgram-owner';
+const separated = process.platform === 'linux' && homedir() === SEPARATE_HOME;
+
 /** How a person starts a command of this installation, for example `stitchgram login`. */
-export const commandPrefix = standalone ? 'stitchgram' : 'bun run cli';
+export const commandPrefix = standalone
+  ? separated
+    ? 'stitchgram-owner'
+    : 'stitchgram'
+  : 'bun run cli';
 
 export function runtimePath(path: string): string {
   return resolve(stateRoot, path);

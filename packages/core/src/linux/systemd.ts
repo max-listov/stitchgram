@@ -10,6 +10,7 @@ import {
   type SystemdHostAdapter,
   systemdMainPid,
 } from 'stitchkit/service-host';
+import { SEPARATE_COMMAND, SEPARATE_HOME, SEPARATE_USER } from '../core/paths';
 import { environment } from '../env';
 import {
   anotherInstallation,
@@ -126,8 +127,12 @@ function installedProgram({ unitPath }: LinuxService): string | null {
 }
 
 export async function statusLinuxService(service = linuxService()) {
-  connectUserManager();
   const found = installedProgram(service);
+  if (found === null && homedir() !== SEPARATE_HOME && existsSync(SEPARATE_COMMAND))
+    throw anotherInstallation(
+      `The StitchGram service of this computer runs as the user ${SEPARATE_USER}. Its owner manages it with stitchgram-owner.`,
+    );
+  connectUserManager();
   if (found !== null && found !== service.command[0])
     throw anotherInstallation(
       `This computer already has a StitchGram service that runs ${found}.`,

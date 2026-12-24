@@ -48,6 +48,14 @@ if [ "$(uname -s)" = Darwin ]; then
     "$program" app uninstall > /dev/null
   fi
 fi
+if [ "$(uname -s)" = Linux ]; then
+  # The service gets a user of its own, and this user reads nothing of it.
+  expect '"user":"stitchgram"' "$(sudo "$program" separate_user --confirm --json | tr -d ' ')"
+  expect '"daemonState":"unconfigured"' "$(stitchgram-owner status --brief --json | tr -d ' ')"
+  expect '"ownInstallation":false' "$("$program" status --brief --json | tr -d ' ')"
+  expect 'Permission denied' "$(ls /var/lib/stitchgram 2>&1 || true)"
+  expect '/var/lib/stitchgram/.local/bin/stitchgram' "$(stitchgram-owner uninstall --json)"
+fi
 expect "$program" "$("$program" uninstall --json)"
 for path in "$program" "$HOME/.local/libexec/StitchGram Service.app" "$HOME/Library/LaunchAgents/com.stitchgram.service.plist"; do
   [ ! -e "$path" ] || { echo "$path is still there." >&2; exit 1; }

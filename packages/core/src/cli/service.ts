@@ -13,6 +13,7 @@ import { stitchGramVersion } from '../core/version';
 import { environment } from '../env';
 import { findServiceManager, serviceManager } from '../host/manager';
 import { connectedUsers, waitForHttpReady } from '../host/service';
+import { separateUser } from '../linux/separate-user';
 import {
   appStatus,
   bundledApp,
@@ -317,6 +318,41 @@ export const serviceCommands = [
         else if (input.action !== 'status') await manager[input.action]();
         return manager.status();
       });
+    },
+  }),
+  defineCliCommand({
+    name: 'separate_user',
+    description:
+      'Linux, as root: run the service as a system user of its own, so other programs cannot read the sign-in.',
+    input: z.strictObject({
+      moveFrom: z
+        .string()
+        .regex(/^[a-z_][a-z0-9_-]*$/i)
+        .optional()
+        .describe(
+          'Move the account of this user there: its sign-in, keys, bots and journal. The files of that user are then deleted.',
+        ),
+      confirm,
+    }),
+    output: z.object({
+      user: z.string(),
+      home: z.string(),
+      command: z
+        .string()
+        .describe('Runs every other command as that user. It asks for `sudo`.'),
+      moved: z.string().nullable(),
+    }),
+    handler({ input }) {
+      if (process.platform !== 'linux' || !standalone || process.getuid?.() !== 0)
+        throw new AppError('ROOT_ON_LINUX_REQUIRED', {
+          message:
+            'This needs an installed StitchGram on Linux and administrator rights.',
+          status: 400,
+          hint: 'Run: sudo "$(command -v stitchgram)" separate_user --confirm',
+        });
+      return explained(() =>
+        separateUser({ executable: process.execPath, moveFrom: input.moveFrom }),
+      );
     },
   }),
   defineCliCommand({

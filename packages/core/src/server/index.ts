@@ -208,6 +208,8 @@ const { app, admission } = createTelegramApplication({
 const sweep = setInterval(() => keyStore.sweep(), 60_000);
 const trim = setInterval(keepLogPrivate, 60_000);
 trim.unref();
+const forget = setInterval(() => testStore.prune(), 24 * 60 * 60_000);
+forget.unref();
 const end = Promise.withResolvers<void>();
 /** Settles after the last connection is closed. A failed shutdown sets the exit code. */
 export const stopped = end.promise;
@@ -217,6 +219,7 @@ const stop = () => {
   starting.abort(new Error('The service is stopping'));
   clearInterval(sweep);
   clearInterval(trim);
+  clearInterval(forget);
   void Promise.all([app.shutdown(), ...extras.map(({ background }) => background.stop())])
     .then(([result]) => {
       const { outcome, cleanupComplete, pendingOperations, durationMs } = result;

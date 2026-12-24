@@ -159,7 +159,10 @@ Matching intent on a repeated click returns the existing outcome even if a concu
 The [store](../../packages/core/src/testing/store.ts) keeps grants, security events and action records in `~/.local/share/stitchgram/testing.sqlite` with mode `0600`. It stores only a SHA-256 hash of the test token. Treat this file as sensitive. Retained read results can contain message content.
 
 - Media bytes and navigation links go only to the current caller. A replay can report `PAYLOAD_NOT_RETAINED`. A new media read requires a fresh key.
-- The store retains the last 200 completed read receipts per grant. It keeps write receipts, including unknown outcomes, for durable deduplication.
+- The store retains the last 200 completed read receipts per grant, for at most 30 days.
+- A write receipt keeps its text for 30 days, and only the newest 1000 of a grant do. After that a replay reports `PAYLOAD_NOT_RETAINED`. The key itself stays while the grant works, so the same key never sends twice.
+- Receipts of a grant that ended more than 30 days ago are removed, except its newest one, which shows the last use. A receipt with an unknown outcome is never removed.
+- Removed text does not stay in the free pages or the log of the database. The service cleans up at its start, once a day and after every 200 actions.
 - Grant issuance and revocation are separate security records. Operator audit exposes metadata without message content, tokens or media.
 
 ```sh

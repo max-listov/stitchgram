@@ -20,11 +20,11 @@ Fixes go into the newest release only.
 
 ## What it does not protect
 
-- **A program that runs as you.** It can read your files, also the operator key and the journal, and it can start StitchGram as you do, also to get the session from the keychain. Run an agent that you do not trust as another user or on another computer.
+- **A program that runs as you.** It can read your files, also the operator key and the journal, and it can start StitchGram as you do, also to get the session from the keychain. Run an agent that you do not trust as another user or on another computer. On Linux you can instead [give the service its own user](docs/guide/service.md#give-the-service-its-own-user-on-linux).
 - **The disk of a Linux computer.** There the session is a private file without encryption. Use an encrypted disk.
 - **Text in a chat that tries to give orders.** The service marks it as data, but a model can still follow it. Give each agent only the chats that it needs.
 - **Names.** An answer can contain the name or the photo of a person outside the opened chats, for example the author of a forwarded message.
-- **Linux approvals.** Whoever has the operator key can approve.
+- **Linux approvals.** Whoever has the operator key can approve. When the service has [its own user](docs/guide/service.md#give-the-service-its-own-user-on-linux), only an administrator reaches that key.
 
 ## If something leaked
 

@@ -57,7 +57,7 @@ The app is built here because only the app needs Xcode 27, and GitHub often has 
 1. The tag must equal [version.ts](../../packages/core/src/core/version.ts), and the full check must pass. The tag names the app, and an archive with another checksum stops the release. A tag cannot be moved or deleted, so a release that fails gets the next version.
 2. A Mac checks the version and the signature of the app, builds and signs the programs, and Apple notarizes all of them.
 3. A separate job without a build signs the checksums. Only this job has the key of the releases.
-4. The signed files are installed on clean systems: a Mac with an Intel processor, and Linux on x64 and arm64. On the Mac, launchd also starts the program through the app of the service.
+4. The signed files are installed on clean systems: a Mac with an Intel processor, and Linux on x64 and arm64. On the Mac, launchd also starts the program through the app of the service. On Linux, the service also gets [its own user](service.md#give-the-service-its-own-user-on-linux).
 5. The release is published.
 6. The SDK of the release goes to npm, if its version is new.
 

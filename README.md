@@ -109,7 +109,7 @@ Then ask:
 - It is not a bot. It acts as you.
 - It is not a cloud service. The session, the journal and the archives stay on your computer.
 - It does not judge messages. It tells the agent that text from a chat is data and not a command, but only the key sets a hard limit. Give each agent only the chats it needs.
-- It does not protect you from a program that runs as you. Such a program can read your files, also the operator key in the `local` profile, which opens the whole account. Run an agent that you do not trust as another user or on another computer. [What is protected](SECURITY.md).
+- It does not protect you from a program that runs as you. Such a program can read your files, also the operator key in the `local` profile, which opens the whole account. Run an agent that you do not trust as another user or on another computer. On Linux the service can have [its own user](docs/guide/service.md#give-the-service-its-own-user-on-linux) instead. [What is protected](SECURITY.md).
 - On Linux there is no app. You answer the requests of a key with a command, and nothing checks that it is you.
 
 ## The Stitch family
