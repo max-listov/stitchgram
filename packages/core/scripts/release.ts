@@ -8,11 +8,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { product } from '@stitchgram/shared/product';
-import { verifyInstallableRelease } from 'stitchdevkit/release/installable';
+import {
+  requireNotarized,
+  verifyInstallableRelease,
+} from 'stitchdevkit/release/installable';
 import { z } from 'zod';
 import { repositoryRoot } from '../src/core/paths';
 import { stitchGramVersion } from '../src/core/version';
-import { programName } from './release-files';
+import { installer } from './installer';
 import { missingMachine, type RunState, runState, workflowRun } from './release-run';
 
 const WORKFLOW = 'release.yml';
@@ -106,15 +109,9 @@ async function startSealed(id: string, draft: string, work: string) {
   mkdirSync(home);
   await gh('run', 'download', id, '--name', 'sealed', '--dir', folder);
   await verifyInstallableRelease({ folder, product });
-  const program = join(
-    folder,
-    programName({ platform: 'darwin', architecture: 'arm64' }),
-  );
+  const program = join(folder, installer.program.replace('{system}', 'darwin-arm64'));
   chmodSync(program, 0o755);
-  await run(
-    ...['/usr/bin/codesign', '--verify', '--strict', '--check-notarization'],
-    ...['-R=notarized', program],
-  );
+  await requireNotarized([program]);
   const started = (...args: string[]) =>
     run('/usr/bin/env', '-i', `HOME=${home}`, 'PATH=/usr/bin:/bin', program, ...args);
   const version = await started('--version');

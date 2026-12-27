@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import {
   compileMacosLauncher,
   LAUNCHER_EXIT_NOT_LAUNCHD,
-  renderMacosLauncherSource,
 } from 'stitchkit/service-host/macos';
 import { STITCHGRAM_APP } from './bundle';
 import {
@@ -19,7 +18,6 @@ import {
 const loginItemsHome = '/Users/501';
 const EXPECTED = {
   ...defaultExpectedOwner('/Users/example'),
-  workingDirectory: '/srv/stitchgram/packages/core',
   port: 3033,
 };
 
@@ -30,15 +28,13 @@ function healthySnapshot(): HealthySnapshot {
     plist: {
       Label: EXPECTED.label,
       AssociatedBundleIdentifiers: [EXPECTED.bundleId],
-      ProgramArguments: [EXPECTED.launcherPath],
+      ProgramArguments: [EXPECTED.launcherPath, EXPECTED.servicePath, 'serve'],
       WorkingDirectory: EXPECTED.workingDirectory,
       KeepAlive: true,
       RunAtLoad: true,
       ExitTimeOut: 25,
       mode: '600',
     },
-    legacyDevkitPlistPresent: false,
-    legacyDevkitLaunchdLoaded: false,
     bundle: {
       signature: {
         bundlePath: EXPECTED.appPath,
@@ -67,9 +63,12 @@ function healthySnapshot(): HealthySnapshot {
         pid: 51001,
         program: EXPECTED.launcherPath,
       },
-      listeners: [{ pid: 51002, command: 'bun', address: '127.0.0.1:3033' }],
+      listeners: [
+        { pid: 51002, command: 'stitchgram-service', address: '127.0.0.1:3033' },
+      ],
       serverPids: [51002],
       sqlitePids: [51002],
+      strangers: [],
       mainPpid: 1,
       listenerPpid: 51001,
       subtree: {
@@ -97,25 +96,22 @@ function healthySnapshot(): HealthySnapshot {
         gonePids: [],
       },
     },
-    loginItems: {
-      legacyEntries: [],
-      entries: [
-        {
-          name: 'StitchGram Service',
-          developerName: 'Example Developer',
-          teamIdentifier: 'TEAM123456',
-          disposition: '[enabled, allowed, not notified] (0x3)',
-          enabled: true,
-          identifier: EXPECTED.btmIdentifier,
-          url: `${loginItemsHome}/Library/LaunchAgents/com.stitchgram.service.plist`,
-          executablePath: `${loginItemsHome}/.local/libexec/StitchGram Service.app/Contents/MacOS/stitchgram-launcher`,
-          normalizedExecutablePath: EXPECTED.launcherPath,
-          assocBundleIds: [EXPECTED.bundleId],
-          parentIdentifier: EXPECTED.btmParentId,
-          generation: 1,
-        },
-      ],
-    },
+    loginItems: [
+      {
+        name: 'StitchGram Service',
+        developerName: 'Example Developer',
+        teamIdentifier: 'TEAM123456',
+        disposition: '[enabled, allowed, not notified] (0x3)',
+        enabled: true,
+        identifier: EXPECTED.btmIdentifier,
+        url: `${loginItemsHome}/Library/LaunchAgents/com.stitchgram.service.plist`,
+        executablePath: `${loginItemsHome}/.local/libexec/StitchGram Service.app/Contents/MacOS/stitchgram-launcher`,
+        normalizedExecutablePath: EXPECTED.launcherPath,
+        assocBundleIds: [EXPECTED.bundleId],
+        parentIdentifier: EXPECTED.btmParentId,
+        generation: 1,
+      },
+    ],
     httpCli: {
       origin: 'http://127.0.0.1:3033',
       profileUrl: 'http://127.0.0.1:3033',
@@ -131,20 +127,6 @@ function healthySnapshot(): HealthySnapshot {
   };
 }
 
-describe('StitchGram macOS service configuration via StitchKit', () => {
-  test('renders fail-closed StitchKit C11 launcher with fixed server entry and launchd parent requirement', () => {
-    const source = renderMacosLauncherSource({
-      targetExecutable: '/Users/example/.bun/bin/bun',
-      fixedArgs: [EXPECTED.serverEntry],
-      forwardArgv: false,
-      requireLaunchdParent: true,
-      workingDirectory: EXPECTED.workingDirectory,
-    });
-    expect(source).toContain('getppid() != 1');
-    expect(source).toContain('posix_spawn');
-  });
-});
-
 describe('evaluateServiceOwner', () => {
   test('passes for standalone signed service bundle', () => {
     const result = evaluateServiceOwner(healthySnapshot(), EXPECTED);
@@ -156,7 +138,7 @@ describe('evaluateServiceOwner', () => {
     const snapshot = healthySnapshot();
     snapshot.plist.ProgramArguments = [
       '/Users/example/.bun/bin/bun',
-      EXPECTED.serverEntry,
+      'src/server/index.ts',
     ];
     delete snapshot.plist.AssociatedBundleIdentifiers;
     snapshot.process.launchd = {
@@ -199,7 +181,7 @@ describe('evaluateServiceOwner', () => {
       unavailable: [],
       gonePids: [],
     };
-    snapshot.loginItems.entries = [
+    snapshot.loginItems = [
       {
         name: 'bun',
         developerName: 'Jarred Sumner',
@@ -226,42 +208,25 @@ describe('evaluateServiceOwner', () => {
     expect(result.failures).toContain('btm-interpreter-entry-active');
   });
 
-  test('fails when legacy DevKit plist, launchd unit, or live BTM entry remains, but ignores deleted Generation 0 tombstone', () => {
+  test('fails when the service runs under another name', () => {
     const snapshot = healthySnapshot();
-    snapshot.legacyDevkitPlistPresent = true;
-    snapshot.legacyDevkitLaunchdLoaded = true;
-    snapshot.loginItems.legacyEntries = [
-      {
-        name: 'StitchDevKit',
-        developerName: 'Example Developer',
-        teamIdentifier: 'TEAM123456',
-        disposition: '[enabled, allowed, not notified] (0x3)',
-        enabled: true,
-        identifier: EXPECTED.legacyBtmIdentifier,
-        url: `${loginItemsHome}/Library/LaunchAgents/com.stitchdevkit.process.stitchgram.plist`,
-        executablePath: `${loginItemsHome}/Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher`,
-        normalizedExecutablePath:
-          '/Users/example/Applications/StitchDevKit.app/Contents/MacOS/stitchdevkit-launcher',
-        assocBundleIds: ['com.stitchdevkit.agent'],
-        parentIdentifier: '2.com.stitchdevkit.agent',
-        generation: 4,
-      },
-    ];
-    const activeResult = evaluateServiceOwner(snapshot, EXPECTED);
-    expect(activeResult.ok).toBe(false);
-    expect(activeResult.failures).toContain('legacy-devkit-plist-present');
-    expect(activeResult.failures).toContain('legacy-devkit-launchd-loaded');
-    expect(activeResult.failures).toContain('btm-legacy-devkit-entry-active');
-
-    snapshot.legacyDevkitPlistPresent = false;
-    snapshot.legacyDevkitLaunchdLoaded = false;
-    snapshot.loginItems.legacyEntries = snapshot.loginItems.legacyEntries.map(
-      (entry) => ({
-        ...entry,
-        generation: 0,
-      }),
-    );
-    expect(evaluateServiceOwner(snapshot, EXPECTED).ok).toBe(true);
+    snapshot.process.serverPids = [];
+    snapshot.process.strangers = ['/Users/example/.bun/bin/bun'];
+    expect(evaluateServiceOwner(snapshot, EXPECTED).failures).toEqual([
+      'server-process-missing',
+      'listener-is-not-the-service',
+      'process-with-another-name',
+    ]);
+    snapshot.process.strangers = [];
+    snapshot.process.serverPids = [51009];
+    expect(evaluateServiceOwner(snapshot, EXPECTED).failures).toEqual([
+      'listener-is-not-the-service',
+    ]);
+    const other = healthySnapshot();
+    other.plist.ProgramArguments = [EXPECTED.launcherPath, '/opt/other', 'serve'];
+    expect(evaluateServiceOwner(other, EXPECTED).failures).toEqual([
+      'plist-program-mismatch',
+    ]);
   });
 
   test('a check without the login items says so and does not fail for them', () => {
@@ -270,7 +235,7 @@ describe('evaluateServiceOwner', () => {
     const result = evaluateServiceOwner(snapshot, EXPECTED);
     expect(result.failures).toEqual([]);
     expect(result.checks.btm).toMatchObject({ checked: false, passed: null });
-    snapshot.loginItems = { entries: [], legacyEntries: [] };
+    snapshot.loginItems = [];
     expect(evaluateServiceOwner(snapshot, EXPECTED).failures).toEqual([
       'btm-signed-entry-missing',
     ]);
@@ -328,7 +293,6 @@ if (process.platform === 'darwin') {
           config: {
             targetExecutable: '/usr/bin/true',
             fixedArgs: [],
-            forwardArgv: false,
             requireLaunchdParent: true,
           },
         });

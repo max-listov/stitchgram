@@ -54,6 +54,11 @@ enum ServiceProblem: Error, Equatable {
     }
   }
 
+  /// Why something that the person started did not happen.
+  static func words(_ error: any Error) -> String {
+    (error as? AccessRefusal)?.reason ?? (error as? StitchProgram.Refusal)?.reason ?? ServiceProblem(error).advice
+  }
+
   var title: String {
     switch self {
     case .noProfile: "No connection yet"

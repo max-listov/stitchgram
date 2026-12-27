@@ -8,7 +8,7 @@ import {
 import { z } from 'zod';
 
 /** The SDK has its own version, so its file name does not follow the version of the program. */
-export const isSdk = (name: string) => /^stitchgram-sdk-\d+\.\d+\.\d+\.tgz$/.test(name);
+const isSdk = (name: string) => /^stitchgram-sdk-\d+\.\d+\.\d+\.tgz$/.test(name);
 
 /** What npm would take from the archive itself. A private package never leaves this computer. */
 const manifest = z.object({

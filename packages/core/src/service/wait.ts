@@ -1,8 +1,8 @@
 import { AppError } from 'stitchkit/contract';
 import { Api, type TelegramClient, utils } from 'teleproto';
 import { NewMessage, type NewMessageEvent } from 'teleproto/events';
+import { chatMessagesJson } from '../telegram/messages';
 import { peer } from '../telegram/peer';
-import { messageJson } from '../telegram/posts';
 import type { Operations } from './operations';
 
 /** An answer can arrive between a send and the wait. This many later messages are checked first. */
@@ -22,6 +22,17 @@ export function waitService(client: TelegramClient): Pick<Operations, 'waitForMe
         !message.out &&
         (sender === undefined || String(message.senderId) === sender) &&
         (text === undefined || message.message.toLowerCase().includes(text));
+      const answer = async (message: Api.Message) => {
+        // An update can come without a description of its sender.
+        await message.getSender();
+        const [described = null] = await chatMessagesJson(
+          client,
+          entity,
+          [message],
+          p.raw,
+        );
+        return { ok: true as const, message: described };
+      };
       signal.throwIfAborted();
       const arrived = Promise.withResolvers<Api.Message>();
       const live: Api.Message[] = [];
@@ -75,10 +86,10 @@ export function waitService(client: TelegramClient): Pick<Operations, 'waitForMe
           const [first] = [...(found ? [found] : []), ...live].sort(
             (a, b) => a.id - b.id,
           );
-          if (first) return { ok: true, message: messageJson(first) };
+          if (first) return answer(first);
         }
         const message = await Promise.race([arrived.promise, deadline, stopped.promise]);
-        return { ok: true, message: message && messageJson(message) };
+        return message ? answer(message) : { ok: true, message: null };
       } finally {
         reading = false;
         for (const timer of timers) clearTimeout(timer);

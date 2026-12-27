@@ -1,17 +1,12 @@
-import { copyFile, mkdir, readFile, unlink } from 'node:fs/promises';
+import { copyFile, mkdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { withArchiveLock } from './lock';
 import { assetMatches } from './media';
+import { transcribeFile } from './speech';
 import { ArchiveStore, atomicJson, fingerprint, optionalJson } from './store';
 import { exportArchive } from './view';
-import { normalizeWordTiming } from './word-timing';
 
-const statusSchema = z.looseObject({
-  status: z.literal('done'),
-  engine: z.string(),
-  error: z.null(),
-});
 const receiptSchema = z.object({
   id: z.number().int(),
   sourceSha256: z.string(),
@@ -82,38 +77,19 @@ export async function transcribeArchive(dir: string, videoIds: number[] = []) {
       const input = join(inputs, `${record.asset.sha256}.${record.media.extension}`);
       await copyFile(join(dir, record.asset.path), input);
       try {
-        const child = Bun.spawn(['transcribe', input], {
-          stdout: 'pipe',
-          stderr: 'pipe',
-          timeout: 7_500_000,
-        });
-        const [stdout, stderr, code] = await Promise.all([
-          new Response(child.stdout).text(),
-          new Response(child.stderr).text(),
-          child.exited,
-        ]);
-        if (code !== 0) throw new Error(`TRANSCRIBE_FAILED: ${code}: ${stderr.trim()}`);
-        const cache = stdout.trim().split('\n').at(-1);
-        if (!cache) throw new Error('TRANSCRIBE_CACHE_NOT_RETURNED');
-        const status = statusSchema.parse(
-          JSON.parse(await readFile(join(cache, 'status.json'), 'utf8')),
-        );
-        const rawWords = await readFile(join(cache, 'words.json'), 'utf8');
-        const { words, timing } = normalizeWordTiming(JSON.parse(rawWords));
-        const text = await readFile(join(cache, 'transcript.txt'), 'utf8');
-        if (!text.trim() || words.length === 0) throw new Error('TRANSCRIPTION_EMPTY');
-        await copyFile(join(cache, 'transcript.txt'), join(output, 'transcript.txt'));
-        await copyFile(join(cache, 'words.json'), join(output, 'words.raw.json'));
+        const { folder, engine, words, timing } = await transcribeFile(input);
+        await copyFile(join(folder, 'transcript.txt'), join(output, 'transcript.txt'));
+        await copyFile(join(folder, 'words.json'), join(output, 'words.raw.json'));
         await atomicJson(join(output, 'words.json'), words);
         await atomicJson(join(output, 'timing.json'), timing);
-        await copyFile(join(cache, 'status.json'), join(output, 'status.json'));
+        await copyFile(join(folder, 'status.json'), join(output, 'status.json'));
         await atomicJson(
           join(output, 'receipt.json'),
           receiptSchema.parse({
             id,
             sourceSha256: record.asset.sha256,
             observedAt: new Date().toISOString(),
-            engine: status.engine,
+            engine,
             transcriptSha256: (await fingerprint(join(output, 'transcript.txt'))).sha256,
             wordsSha256: (await fingerprint(join(output, 'words.json'))).sha256,
             rawWordsSha256: (await fingerprint(join(output, 'words.raw.json'))).sha256,

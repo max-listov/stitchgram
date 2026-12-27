@@ -14,12 +14,19 @@ import type { ActivityFinish } from './store';
 
 type Subject = Pick<
   ActivityEntry,
-  'service' | 'operation' | 'action' | 'kind' | 'target' | 'targetTitle' | 'items'
+  | 'service'
+  | 'operation'
+  | 'action'
+  | 'kind'
+  | 'target'
+  | 'targetTitle'
+  | 'items'
+  | 'purpose'
 >;
 
 const peer = z.union([z.string(), z.number()]).transform(String);
 /**
- * The only input fields that can enter the journal. Text, captions and paths stay out. A refused call was never
+ * The only input fields that can enter the journal. Text, captions and paths stay out. `purpose` is written for it. A refused call was never
  * validated, so a peer and an action pass through `names.ts` first.
  */
 const described = z.object({
@@ -33,6 +40,7 @@ const described = z.object({
   files: z.array(z.unknown()).optional().catch(undefined),
   action: z.object({ operation: z.string() }).optional().catch(undefined),
   method: z.string().optional().catch(undefined),
+  purpose: z.string().trim().min(1).max(160).optional().catch(undefined),
   params: z
     .object({
       peer: peer.optional().catch(undefined),
@@ -43,7 +51,7 @@ const described = z.object({
 });
 /** setMember names what happens to the person. */
 const memberAction = z.object({ user: z.unknown(), action: z.string() });
-const accessChanges = new Set(['issue', 'update', 'revoke', 'decide']);
+const accessChanges = new Set(['issue', 'update', 'revoke', 'decide', 'withdraw']);
 const writes = new Set(['send', 'click', 'upload']);
 
 function accountKind(operation: string): ActivityEntry['kind'] {
@@ -72,6 +80,7 @@ export function describeCall(
       target: null,
       targetTitle: null,
       items: null,
+      purpose: null,
     };
   }
   if (serviceName === testAdminContract.meta.prefix)
@@ -83,6 +92,7 @@ export function describeCall(
       target: journalTarget(input.botUsername ?? input.peer ?? input.id),
       targetTitle: null,
       items: null,
+      purpose: null,
     };
   if (serviceName === recipientsContract.meta.prefix)
     return {
@@ -93,6 +103,7 @@ export function describeCall(
       target: journalTarget(input.id),
       targetTitle: null,
       items: null,
+      purpose: null,
     };
   if (serviceName === keysContract.meta.prefix || serviceName === keyContract.meta.prefix)
     return {
@@ -102,11 +113,12 @@ export function describeCall(
       kind: accessChanges.has(operation) ? 'access' : 'read',
       // These name a waiting write by its number, which is no chat and no key.
       target:
-        operation === 'decide' || operation === 'approval'
+        operation === 'decide' || operation === 'approval' || operation === 'withdraw'
           ? null
           : journalTarget(input.id),
       targetTitle: null,
       items: null,
+      purpose: null,
     };
   return {
     service: 'account',
@@ -119,6 +131,7 @@ export function describeCall(
     // Nothing else tells which chat was made.
     targetTitle: operation === 'createChat' ? (input.title ?? null) : null,
     items,
+    purpose: input.purpose ?? null,
   };
 }
 
@@ -138,8 +151,13 @@ export function failureOf(error: unknown, kind: ActivityEntry['kind']): Activity
   return {
     outcome: refused || error.status === 503 ? 'refused' : 'failed',
     code: error.code,
+    request:
+      error.code === 'APPROVAL_REQUIRED'
+        ? asksOwner.safeParse(error.details).data?.approvalId
+        : undefined,
   };
 }
+const asksOwner = z.object({ approvalId: z.string() });
 
 const reported = z.object({
   outcome: z.enum(['succeeded', 'refused', 'unknown', 'running']),

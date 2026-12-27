@@ -4,8 +4,9 @@ import { serviceManager } from '../src/host/manager';
 import { verifyLinuxService } from '../src/linux/systemd';
 import { verifyLiveMacService } from '../src/macos/verify-live';
 import { signedInAccounts } from '../src/operator/setup';
+import { buildInstallation, installBuild } from './mac-installation';
 
-/** Manages the service of this checkout. An installed program has the same actions in `stitchgram service`. */
+/** Manages the service. On a Mac `install` builds the program first. The program has the other actions in `stitchgram service`. */
 const [command, ...rest] = process.argv.slice(2);
 const flags = new Set(rest);
 
@@ -19,12 +20,11 @@ function optionValue(name: string): string | undefined {
 
 const manager = serviceManager();
 const commands: Record<string, () => Promise<object>> = {
-  install: () => {
+  install: async () => {
+    const force = flags.has('--force');
+    if (process.platform !== 'darwin') return manager.install({ force });
     const identity = optionValue('--identity');
-    return manager.install({
-      force: flags.has('--force'),
-      ...(identity ? { identity } : {}),
-    });
+    return installBuild(await buildInstallation(identity ? { identity } : {}), force);
   },
   restart: () => manager.restart(),
   stop: () => manager.stop(),
@@ -33,7 +33,7 @@ const commands: Record<string, () => Promise<object>> = {
     process.platform === 'darwin'
       ? verifyLiveMacService({ loginItem: flags.has('--login-item') })
       : verifyLinuxService(),
-  // The session of these accounts still works. `bun run cli logout` ends it.
+  // The session of these accounts still works. `logout` ends it.
   uninstall: async () => ({
     ...(await manager.uninstall({ removeApp: flags.has('--remove-app') })),
     signedIn: await signedInAccounts(stateRoot, accountSessions(stateRoot)),

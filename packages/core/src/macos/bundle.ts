@@ -1,14 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import {
-  type EnsureSignedBundleResult,
-  ensureSignedBundle,
-  macosServiceAppPath,
-  verifySignedBundle,
-} from 'stitchkit/service-host/macos';
+import { macosServiceAppPath, verifySignedBundle } from 'stitchkit/service-host/macos';
 import { stitchGramVersion } from '../core/version';
-import { serverEntry } from '../host/service';
-import { originOf } from './tree-build';
 
 export const STITCHGRAM_APP = {
   /** StitchKit keeps the app of a service at `~/.local/libexec/<product> Service.app`. */
@@ -25,10 +18,29 @@ export const STITCHGRAM_APP = {
   },
 } as const;
 
-/** The only place that knows where the launcher of the service stands. */
+/** The names in the list of processes: `stitchgram-launcher`, `stitchgram-service` and `stitchgram-guard`. */
+export const PROCESSES = { product: 'stitchgram' };
+
+/**
+ * The only thing that the launcher starts the program with. Every program of the person can write a job for launchd
+ * that names this launcher, so it takes no other arguments and passes on no other variables.
+ */
+export const SERVE = ['serve'];
+/** The app reads it from the definition of the service. The service itself must not start what it names. */
+export const PROGRAM_VARIABLE = 'STITCHGRAM_PROGRAM';
+
+/**
+ * What the program is signed as. It is not the app of the service: whoever starts the program with a variable that
+ * turns it into Bun gets a program without the rights of the service. The keychain knows the program by this name.
+ */
+export const PROGRAM_ID = 'com.stitchgram.cli';
+
+/** The only place that knows where the launcher of the service and its program stand. */
 export interface BundlePaths {
   appPath: string;
   launcherPath: string;
+  /** The program under the name of the service. */
+  servicePath: string;
 }
 
 export function defaultBundlePaths(home = homedir()): BundlePaths {
@@ -39,42 +51,13 @@ export function defaultBundlePaths(home = homedir()): BundlePaths {
   return {
     appPath,
     launcherPath: join(appPath, 'Contents', 'MacOS', STITCHGRAM_APP.executable),
+    servicePath: join(
+      appPath,
+      '..',
+      `${STITCHGRAM_APP.label}.programs`,
+      `${PROCESSES.product}-service`,
+    ),
   };
-}
-
-export async function ensureStitchGramAppBundle(options: {
-  bundlePath: string;
-  bunPath: string;
-  workingDirectory: string;
-  identity?: string | null;
-  expectedTeamId?: string;
-  force?: boolean;
-}): Promise<EnsureSignedBundleResult> {
-  // Only a checkout makes the app this way. A release carries the finished one.
-  const origin = originOf({});
-  return ensureSignedBundle({
-    bundlePath: options.bundlePath,
-    bundleIdentifier: STITCHGRAM_APP.bundleId,
-    bundleName: STITCHGRAM_APP.name,
-    displayName: STITCHGRAM_APP.name,
-    executableName: STITCHGRAM_APP.executable,
-    bundleVersion: STITCHGRAM_APP.version,
-    shortVersionString: STITCHGRAM_APP.version,
-    lsBackgroundOnly: true,
-    requireHardenedRuntime: true,
-    extraInfoPlistEntries: { ...STITCHGRAM_APP.infoPlist, ...origin.infoPlist },
-    icon: origin.icon,
-    launcher: {
-      targetExecutable: options.bunPath,
-      fixedArgs: [serverEntry],
-      forwardArgv: false,
-      requireLaunchdParent: true,
-      workingDirectory: options.workingDirectory,
-    },
-    ...(options.identity !== undefined ? { signingIdentity: options.identity } : {}),
-    ...(options.expectedTeamId ? { expectedTeamId: options.expectedTeamId } : {}),
-    ...(options.force ? { force: true } : {}),
-  });
 }
 
 export function verifyStitchGramBundleSignature(

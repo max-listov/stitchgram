@@ -29,7 +29,7 @@ final class SignInWindow: NSObject, NSWindowDelegate {
       window?.center()
       signIn.start()
     }
-    DockPresence.show()
+    StitchApp.showInDock()
     window?.makeKeyAndOrderFront(nil)
   }
 
@@ -53,8 +53,8 @@ final class SignInWindow: NSObject, NSWindowDelegate {
   func windowWillClose(_ notification: Notification) {
     signIn?.stop()
     signIn = nil
+    if let window { StitchApp.hideInDock(afterClosing: window) }
     window = nil
-    DockPresence.hide()
     onClose()
   }
 }

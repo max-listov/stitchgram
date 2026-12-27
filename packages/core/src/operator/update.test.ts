@@ -29,7 +29,18 @@ test('the newest version comes from the manifest, and anything else is no releas
     schema: 'stitch-release/1',
     tool: 'stitchgram',
     version: '1.2.3',
-    assets: [],
+    builtAt: '2026-12-25T00:00:00.000Z',
+    requires: [],
+    assets: [
+      {
+        ...{ name: 'stitchgram-linux-x64', platform: 'linux', arch: 'x64' },
+        ...{ kind: 'program', sha256: 'a'.repeat(64), bytes: 1 },
+      },
+      {
+        ...{ name: 'install.sh', platform: 'any', arch: 'any' },
+        ...{ kind: 'installer', sha256: 'b'.repeat(64), bytes: 1 },
+      },
+    ],
   };
   let answer = Response.json(manifest);
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => answer });

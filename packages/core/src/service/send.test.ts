@@ -347,7 +347,10 @@ test('scheduled messages are listed and cancelled apart from the history', async
       : undefined,
   );
   const send = sendService(offline.client);
-  const { messages } = await send.listScheduled({ channel: 'harbour_news' });
+  const { messages } = await send.listScheduled({
+    channel: 'harbour_news',
+    raw: false,
+  });
   expect(messages.map(({ id, text }) => [id, text])).toEqual([[3, 'soon']]);
   await send.deleteScheduled({ channel: 'harbour_news', messageIds: [3], confirm: true });
   expect(offline.last()).toBeInstanceOf(Api.messages.DeleteScheduledMessages);

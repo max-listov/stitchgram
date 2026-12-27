@@ -2,7 +2,16 @@ import { expect, test } from 'bun:test';
 import { telegramInputs } from '@stitchgram/shared';
 import bigInt from 'big-integer';
 import { Api } from 'teleproto';
-import { fixture, noUpdates, offlineClient } from '../testing/fixture-client';
+import { RPCError } from 'teleproto/errors';
+import {
+  dialogOf,
+  fixture,
+  inGroup,
+  noUpdates,
+  offlineClient,
+  textMessage,
+  withFriend,
+} from '../testing/fixture-client';
 import { chatReadService } from './chat-read';
 import { chatWriteService, inviteHash } from './chat-write';
 import { memberService } from './members';
@@ -93,6 +102,45 @@ test('chat details have one form for people, groups and channels', async () => {
   ).rejects.toThrow('no topics');
 });
 
+test('the number of topics counts General, which Telegram leaves out', async () => {
+  const topic = (id: number, title: string) =>
+    new Api.ForumTopic({
+      id,
+      date: 0,
+      peer: new Api.PeerChannel({ channelId: fixture.group.id }),
+      title,
+      iconColor: 0,
+      topMessage: 30,
+      readInboxMaxId: 0,
+      readOutboxMaxId: 0,
+      unreadCount: 0,
+      unreadMentionsCount: 0,
+      unreadReactionsCount: 0,
+      unreadPollVotesCount: 0,
+      fromId: new Api.PeerUser({ userId: fixture.me.id }),
+      notifySettings: new Api.PeerNotifySettings({}),
+    });
+  await using offline = offlineClient((request) =>
+    request instanceof Api.messages.GetForumTopics
+      ? new Api.messages.ForumTopics({
+          count: 1,
+          topics: request.q
+            ? [topic(1, 'General')]
+            : [topic(1, 'General'), topic(5, 'Repairs')],
+          messages: [],
+          chats: [],
+          users: [],
+          pts: 1,
+        })
+      : undefined,
+  );
+  const read = chatReadService(offline.client);
+  const list = (search?: string) =>
+    read.listTopics(telegramInputs.listTopics.parse({ channel: '-100701', search }));
+  expect(await list()).toMatchObject({ total: 2, topics: [{ id: 1 }, { id: 5 }] });
+  expect(await list('gen')).toMatchObject({ total: 1, topics: [{ id: 1 }] });
+});
+
 test('members come in pages with their roles', async () => {
   await using offline = offlineClient((request) =>
     request instanceof Api.channels.GetParticipants
@@ -156,10 +204,77 @@ test('contacts and search results are matched by name and username', async () =>
   const { chats } = await read.findChats(
     telegramInputs.findChats.parse({ query: 'example' }),
   );
-  expect(chats.map(({ id, known }) => [id, known])).toEqual([
-    ['501', true],
-    ['502', false],
+  expect(chats.map(({ id, known, exact }) => [id, known, exact])).toEqual([
+    ['501', true, true],
+    ['502', false, true],
   ]);
+});
+
+/** The account has Nina, the group and the chat with sign-in codes. Telegram finds a public channel for every query. */
+function ownChats(search: (request: Api.contacts.Search) => unknown) {
+  const codes = new Api.PeerUser({ userId: fixture.codes.id });
+  return offlineClient((request) => {
+    if (request instanceof Api.messages.GetDialogs)
+      return new Api.messages.Dialogs({
+        dialogs: [dialogOf(codes, 3), dialogOf(withFriend, 2), dialogOf(inGroup, 1)],
+        messages: [
+          textMessage(3, codes),
+          textMessage(2, withFriend),
+          textMessage(1, inGroup),
+        ],
+        topics: [],
+        chats: [fixture.group],
+        users: [fixture.codes, fixture.friend],
+      });
+    return request instanceof Api.contacts.Search ? search(request) : undefined;
+  });
+}
+const publicChannel = () =>
+  new Api.contacts.Found({
+    myResults: [],
+    results: [new Api.PeerChannel({ channelId: fixture.channel.id })],
+    chats: [fixture.channel],
+    users: [fixture.codes],
+  });
+
+test('the chats of the account come first, in the other alphabet and with a mistake', async () => {
+  await using offline = ownChats(publicChannel);
+  const find = async (query: string) =>
+    (
+      await chatReadService(offline.client).findChats(
+        telegramInputs.findChats.parse({ query }),
+      )
+    ).chats.map(({ id, known, exact }) => [id, known, exact]);
+  expect(await find('харбор')).toEqual([
+    ['-100701', true, false],
+    ['-100700', false, false],
+  ]);
+  expect(await find('Harbour Chat')).toEqual([
+    ['-100701', true, true],
+    ['-100700', false, false],
+  ]);
+  expect(await find('нина')).toEqual([
+    ['501', true, true],
+    ['-100700', false, false],
+  ]);
+  for (const query of ['@nina_example', 'https://t.me/nina_example', '501'])
+    expect((await find(query))[0]).toEqual(['501', true, true]);
+  expect(await find('service codes')).toEqual([['-100700', false, false]]);
+});
+
+test('a query too short for Telegram still finds the chats of the account', async () => {
+  const refuse = (errorMessage: string) => () => {
+    throw new RPCError(errorMessage, new Api.help.GetConfig(), 400);
+  };
+  const query = telegramInputs.findChats.parse({ query: 'Ни' });
+  await using short = ownChats(refuse('QUERY_TOO_SHORT'));
+  expect((await chatReadService(short.client).findChats(query)).chats).toMatchObject([
+    { id: '501', title: 'Nina Example', exact: true },
+  ]);
+  await using other = ownChats(refuse('AUTH_KEY_UNREGISTERED'));
+  await expect(chatReadService(other.client).findChats(query)).rejects.toThrow(
+    'AUTH_KEY_UNREGISTERED',
+  );
 });
 
 test('a chat is created and changed one field at a time', async () => {

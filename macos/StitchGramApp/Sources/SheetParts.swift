@@ -1,31 +1,7 @@
-import Observation
 import SwiftUI
 
-/// One request of a sheet: its progress and its error.
-@MainActor @Observable
-final class SheetAction {
-  private(set) var working = false
-  private(set) var failure: String?
-
-  func run(_ work: @escaping @MainActor () async throws -> Void, then done: @escaping @MainActor () -> Void) {
-    guard !working else { return }
-    working = true
-    failure = nil
-    Task {
-      do {
-        try await work()
-        working = false
-        done()
-      } catch {
-        working = false
-        if !(error is CancellationError) { failure = (error as? AccessRefusal)?.reason ?? ServiceProblem(error).advice }
-      }
-    }
-  }
-}
-
 struct SheetFrame<Title: View, Content: View, Buttons: View>: View {
-  let action: SheetAction
+  let action: StitchWork
   @ViewBuilder let title: () -> Title
   @ViewBuilder let content: () -> Content
   @ViewBuilder let buttons: () -> Buttons
@@ -41,7 +17,7 @@ struct SheetFrame<Title: View, Content: View, Buttons: View>: View {
       }
       HStack(spacing: 10) {
         buttons()
-        if action.working { ProgressView().controlSize(.small) }
+        if action.isRunning { ProgressView().controlSize(.small) }
       }
       .padding(.horizontal, 20).padding(.bottom, 20)
     }

@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { messageSchema } from '@stitchgram/shared';
 import type { ArchiveSource } from '@stitchgram/shared/archive';
 import { writeFileAtomicSync } from 'stitchkit/files';
 import { type Api, type TelegramClient, utils } from 'teleproto';
@@ -20,26 +19,6 @@ import { peer } from './peer';
 export interface SaveMessagesOptions {
   readonly channelId?: string;
   readonly signal?: AbortSignal;
-}
-
-export function messageJson(m: import('teleproto').Api.Message) {
-  const source = serializeMessage(m);
-  return messageSchema.parse({
-    id: m.id,
-    date: new Date(m.date * 1000).toISOString(),
-    text: source.text,
-    hasMedia: !!m.media,
-    mediaType: source.media?.kind ?? null,
-    views: m.views,
-    forwards: m.forwards,
-    replies: m.replies?.replies,
-    groupedId: source.groupedId,
-    editDate: m.editDate ? new Date(m.editDate * 1000).toISOString() : undefined,
-    entities: source.raw.entities ?? [],
-    reactions: source.raw.reactions ?? null,
-    raw: source.raw,
-    observedAt: source.observedAt,
-  });
 }
 
 export async function saveMessages(
@@ -83,14 +62,12 @@ export async function saveMessages(
     const existingMeta = await readExistingBatchMeta(outDir, channelId);
     await preflightMediaTargets(outDir, planned);
 
-    const sources = new Map<string, ArchiveSource>();
-    async function sourceFor(msg: Api.Message): Promise<ArchiveSource> {
+    const sources = new Map<string, Promise<ArchiveSource>>();
+    function sourceFor(msg: Api.Message): Promise<ArchiveSource> {
       const peerId = channelId ?? utils.getPeerId(msg.peerId);
-      const cached = sources.get(peerId);
-      if (cached) return cached;
-      const created = await telegramSource(client, peerId);
-      sources.set(peerId, created);
-      return created;
+      const source = sources.get(peerId) ?? telegramSource(client, peerId);
+      sources.set(peerId, source);
+      return source;
     }
 
     const byId = new Map(planned.map((entry) => [entry.messageId, entry.message]));

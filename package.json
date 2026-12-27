@@ -27,6 +27,7 @@
     "seal:release": "bun run --cwd packages/core seal:release",
     "app:check": "bun run --cwd packages/core app:check",
     "app:dev": "bun run --cwd packages/core app:dev",
+    "app:live": "bun run --cwd packages/core app:live",
     "app:build": "bun run --cwd packages/core app:build",
     "app:install": "bun run --cwd packages/core app:install",
     "setup": "bun run --cwd packages/core setup",
@@ -39,12 +40,8 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
-    "stitchdevkit": "0.328.0",
+    "stitchdevkit": "0.334.0",
     "typescript": "^7.1.2"
   },
-  "packageManager": "bun@1.4.5",
-  "overrides": {
-    "stitchkit-macos": "file:./vendor/stitchkit-macos/stitchkit-macos-preview-f3ab31dc5e82.tgz",
-    "stitchkit": "file:./vendor/stitchkit/stitchkit-preview-5b927468e395.tgz"
-  }
+  "packageManager": "bun@1.4.5"
 }

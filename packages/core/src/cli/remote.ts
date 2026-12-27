@@ -6,13 +6,18 @@ import {
   telegramContract,
   testAdminContract,
   testRunnerContract,
+  windowContract,
 } from '@stitchgram/shared';
 import { createHttpClient, type HttpClient } from 'stitchkit';
 import { AppError } from 'stitchkit/contract';
 import { implementRemote } from 'stitchkit/remote';
+import { askMacosWindow } from 'stitchkit/service-host/macos';
 import type { z } from 'zod';
+import { isLoopback } from '../activity/identity';
+import { commandPrefix } from '../core/paths';
+import { installedApp, place } from '../macos/app/install';
 import { agentOf, cliOriginHeaders } from './origin';
-import { type cliGlobals, profileStore } from './profile';
+import { chosenProfile, type cliGlobals, profileStore } from './profile';
 
 /** Keys for chosen chats and for bot tests. Every other key is the operator key and opens the whole account. */
 const narrowKey = /^tg[kt]_/;
@@ -34,6 +39,8 @@ function requireChosenKey(
 /** Static discovery needs no profile; dispatch delegates to the configured StitchKit client. */
 export function remoteSurface(store = profileStore(), agent = agentOf()) {
   let resolved: HttpClient | undefined;
+  /** The service of the profile runs on this Mac, so its app is the one here. */
+  let isHere = false;
   function http(): HttpClient {
     if (!resolved)
       throw new AppError('NOT_FOUND', { message: 'Select a configured profile' });
@@ -80,6 +87,21 @@ export function remoteSurface(store = profileStore(), agent = agentOf()) {
     }
     return service;
   }
+  function remoteWindow() {
+    const service = remote(windowContract);
+    const { show } = service.methods;
+    if (!show) throw new Error('The window has no command');
+    const ask = show.handler;
+    show.handler = (context) =>
+      isHere
+        ? askMacosWindow({
+            ask: async () => ask(context),
+            app: place(installedApp()),
+            updateHint: `Update it: ${commandPrefix} app install`,
+          })
+        : ask(context);
+    return service;
+  }
   return {
     services: [
       remote(telegramContract),
@@ -88,10 +110,13 @@ export function remoteSurface(store = profileStore(), agent = agentOf()) {
       remote(keysContract),
       remote(keyContract),
       remote(activityContract),
+      remoteWindow(),
     ],
     resolveAuth(globals: z.infer<typeof cliGlobals>) {
-      const profile = store.resolve(globals.profile);
+      const profile = chosenProfile(store, globals.profile);
       if (globals.profile === undefined) requireChosenKey(profile, agent);
+      isHere =
+        process.platform === 'darwin' && isLoopback(new URL(profile.value.url).hostname);
       const account = globals.account ?? profile.value.account;
       resolved = createHttpClient({
         baseUrl: profile.value.url,

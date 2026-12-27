@@ -10,6 +10,7 @@ import {
   messageIds,
   messageResult,
   ok,
+  operationInputs,
   parseMode,
   time,
 } from './common';
@@ -22,6 +23,13 @@ const delivery = {
   scheduleAt: time.optional().describe('Send later; the result is a scheduled message'),
 };
 const caption = { caption: z.string().optional(), parseMode };
+/** Every operation that returns messages takes this field. */
+const raw = {
+  raw: z
+    .boolean()
+    .default(false)
+    .describe("Add Telegram's own object to each message. It is long"),
+};
 const messageKind = z.enum([
   'photo',
   'video',
@@ -33,8 +41,8 @@ const messageKind = z.enum([
   'pinned',
 ]);
 
-export const messageInputs = {
-  getMessages: base.extend({ messageIds }),
+export const messageInputs = operationInputs({
+  getMessages: base.extend({ messageIds, ...raw }),
   iterMessages: base
     .extend({
       limit: id.max(100).default(20),
@@ -52,11 +60,12 @@ export const messageInputs = {
         .describe('Read forward from this message'),
       search: z.string().optional(),
       from: channel.optional().describe('Only messages of this sender'),
-      since: time.optional(),
-      until: time.optional(),
+      since: time.optional().describe('Only messages from this time on'),
+      until: time.optional().describe('Only messages before this time'),
       kind: messageKind.optional(),
-      topicId: id.optional(),
+      topicId: id.optional().describe('Forum topic, from listTopics'),
       commentsOf: id.optional().describe('Comments under this channel post'),
+      ...raw,
     })
     .refine(
       (p) => p.afterId === undefined || (p.offsetId === 0 && !p.since && !p.until),
@@ -74,6 +83,7 @@ export const messageInputs = {
   searchGlobal: z.strictObject({
     query: z.string().min(1),
     limit: id.max(100).default(20),
+    ...raw,
   }),
   waitForMessage: z.strictObject({
     channel,
@@ -88,9 +98,10 @@ export const messageInputs = {
         'Also accept a message that arrived after this one, before the wait began. Up to 1,000 later messages are checked',
       ),
     timeoutSeconds: id.max(60).default(25),
+    ...raw,
   }),
   getButtons: base.extend({ messageId: id }),
-  listScheduled: base,
+  listScheduled: base.extend(raw),
   sendMessage: base
     .extend({
       message: z.string().min(1),
@@ -215,11 +226,49 @@ export const messageInputs = {
           .length === 1,
       'choose exactly one button selector',
     ),
-};
+});
+
+const messagePeer = z.object({
+  id: z.string(),
+  name: z.string().nullable().describe('null when Telegram did not send it'),
+  username: z.string().nullable(),
+  kind: z.enum(['person', 'bot', 'group', 'channel']).nullable(),
+});
+const messageAuthor = messagePeer.extend({
+  signature: z
+    .string()
+    .optional()
+    .describe('Name under a channel post, or the title of an anonymous administrator'),
+});
 
 export const messageSchema = z.object({
   id,
   date: z.iso.datetime(),
+  author: messageAuthor.describe(
+    'Who sent it. A channel post and an anonymous administrator write as the chat itself',
+  ),
+  topic: z
+    .object({ id, title: z.string().nullable() })
+    .nullable()
+    .describe('Forum topic. Pass its id as topicId'),
+  replyTo: z
+    .object({
+      messageId: id,
+      chatId: z.string().optional().describe('Set when the message is in another chat'),
+      author: messageAuthor
+        .nullable()
+        .describe('null when the answered message cannot be read'),
+    })
+    .nullable()
+    .describe('The message that this one answers'),
+  forwardedFrom: messagePeer
+    .extend({ id: z.string().nullable() })
+    .nullable()
+    .describe('Who wrote a forwarded message first. The id is null for a hidden account'),
+  action: z
+    .string()
+    .nullable()
+    .describe('What happened, for a service message such as chatAddUser'),
   text: z.string(),
   hasMedia: z.boolean(),
   mediaType: mediaSchema.shape.kind.nullable(),
@@ -230,7 +279,7 @@ export const messageSchema = z.object({
   editDate: z.iso.datetime().optional(),
   entities: z.array(z.json()),
   reactions: z.json(),
-  raw: z.record(z.string(), z.json()),
+  raw: z.record(z.string(), z.json()).optional().describe('Set when raw was asked for'),
   observedAt: z.iso.datetime(),
 });
 const scheduledFor = z.iso
@@ -247,7 +296,11 @@ export const messageOutputs = {
   iterMessages: z.object({
     ok,
     messages: z.array(messageSchema),
-    nextOffsetId: id.nullable(),
+    nextOffsetId: id
+      .nullable()
+      .describe(
+        'Pass it as offsetId to read older messages. null means that none are left',
+      ),
     nextAfterId: z
       .number()
       .int()
@@ -262,17 +315,7 @@ export const messageOutputs = {
     total: z.number().int(),
     returned: z.number().int(),
     messages: z.array(
-      z.object({
-        id,
-        date: z.iso.datetime(),
-        text: z.string(),
-        from: z.string().nullable(),
-        chat: z.string().nullable(),
-        chatId: z.string().nullable(),
-        hasMedia: z.boolean(),
-        mediaType: z.string().nullable(),
-        replyTo: id.nullable(),
-      }),
+      messageSchema.extend({ chat: messagePeer.describe('Where the message is') }),
     ),
   }),
   waitForMessage: z.object({

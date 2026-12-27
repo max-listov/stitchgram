@@ -39,6 +39,21 @@ async function consumer(baseUrl: string, token: string, signal: AbortSignal) {
   const page = await owner.account.iterMessages({ channel: 'sample' });
   const cursor: number | null = page.nextOffsetId;
   const messages: string[] = page.messages.map((message) => message.text);
+  const [first] = page.messages;
+  const writer: string | null | undefined = first?.author.name;
+  const topicId: number | undefined = first?.topic?.id;
+  const answersTo: number | undefined = first?.replyTo?.messageId;
+  // @ts-expect-error Telegram does not always send the name of an author.
+  void (first?.author.name satisfies string | undefined);
+  // @ts-expect-error Telegram's own object is there only when the call asked for it.
+  void first?.raw.className;
+  void owner.account.iterMessages({
+    channel: 'sample',
+    raw: true,
+    purpose: 'Check a post',
+  });
+  // @ts-expect-error A purpose is text.
+  void owner.account.getMe({ purpose: 1 });
   const downloaded = await owner.account.downloadMedia({
     channel: 'sample',
     messageIds: [1],
@@ -47,6 +62,28 @@ async function consumer(baseUrl: string, token: string, signal: AbortSignal) {
   const downloadedFiles: string[] = downloaded.files;
   // @ts-expect-error Downloaded file names are strings, not counts.
   void (downloaded.files satisfies number[]);
+  const chats = await owner.account.findChats({ query: 'sample' });
+  const sure: boolean | undefined = chats.chats[0]?.exact;
+  const period = await owner.account.saveHistory({
+    channel: 'sample',
+    since: '2030-01-01T00:00:00Z',
+    file: '/fixture/history.json',
+  });
+  const wholePeriod: boolean = period.complete;
+  const firstSaved: string | undefined = period.first?.date;
+  // @ts-expect-error A period can be empty.
+  void period.first.date;
+  // @ts-expect-error A period needs its first moment.
+  void owner.account.saveHistory({ channel: 'sample', file: '/fixture/history.json' });
+  const spoken = await owner.account.transcribeMessages({
+    channel: 'sample',
+    messageIds: [1],
+  });
+  const texts: string[] = spoken.results.map((result) =>
+    result.status === 'done' ? result.text : result.error,
+  );
+  // @ts-expect-error A message that failed has no text.
+  void spoken.results[0]?.text;
   // @ts-expect-error A page can have no continuation.
   void (page.nextOffsetId satisfies number);
   // @ts-expect-error Destructive operations require explicit confirmation.
@@ -210,10 +247,17 @@ async function consumer(baseUrl: string, token: string, signal: AbortSignal) {
 
   return {
     cursor,
+    writer,
+    topicId,
+    answersTo,
     messages,
     scheduledFor,
     answer,
     downloadedFiles,
+    sure,
+    wholePeriod,
+    firstSaved,
+    texts,
     callers,
     host,
     photo,

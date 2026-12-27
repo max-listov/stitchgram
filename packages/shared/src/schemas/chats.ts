@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { base, channel, confirm, dir, id, ok, time } from './common';
+import { base, channel, confirm, dir, id, ok, operationInputs, time } from './common';
 
 const limit = id.max(100).default(30);
 const chatKind = z.enum(['person', 'bot', 'group', 'channel']);
@@ -16,7 +16,7 @@ const adminRight = z.enum([
   'addAdmins',
 ]);
 
-export const chatInputs = {
+export const chatInputs = operationInputs({
   getMe: z.strictObject({}),
   getChat: base,
   findChats: z.strictObject({ query: z.string().trim().min(1), limit }),
@@ -118,7 +118,7 @@ export const chatInputs = {
       'approval cannot be combined with usageLimit',
     ),
   downloadProfilePhoto: base.extend({ file: dir }),
-};
+});
 
 const person = z.object({
   id: z.string(),
@@ -152,6 +152,11 @@ export const chatOutputs = {
         title: z.string(),
         username: z.string().nullable(),
         known: z.boolean().describe('The account already has this chat or contact'),
+        exact: z
+          .boolean()
+          .describe(
+            'The name or username has every word of the query, also in the other alphabet. false means only a similar name: make sure that it is the right chat',
+          ),
       }),
     ),
   }),

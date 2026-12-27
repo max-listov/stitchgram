@@ -1,6 +1,8 @@
 import { contentInputs, contentOutputs } from '../schemas/content';
 import { change, effect, local, read } from './endpoint';
 
+const MINUTE = 60_000;
+
 export const contentEndpoints = {
   eventsStatus: read(
     'eventsStatus',
@@ -26,12 +28,33 @@ export const contentEndpoints = {
     contentInputs.editFolder,
     contentOutputs.editFolder,
   ),
-  downloadMedia: local(
-    'downloadMedia',
-    'Save originals named <messageId>.<ext> from explicit message IDs outside the infrastructure without overwriting conflicting files.',
-    contentInputs.downloadMedia,
-    contentOutputs.downloadMedia,
-  ),
+  saveHistory: {
+    ...local(
+      'saveHistory',
+      'Save every message of one chat for a period to a new JSON file, oldest first, in one call. The answer says how many there are, the first and the last one, and whether the period is complete.',
+      contentInputs.saveHistory,
+      contentOutputs.saveHistory,
+    ),
+    timeout: 10 * MINUTE,
+  },
+  downloadMedia: {
+    ...local(
+      'downloadMedia',
+      'Save originals named <messageId>.<ext> from explicit message IDs outside the infrastructure without overwriting conflicting files.',
+      contentInputs.downloadMedia,
+      contentOutputs.downloadMedia,
+    ),
+    timeout: 10 * MINUTE,
+  },
+  transcribeMessages: {
+    ...local(
+      'transcribeMessages',
+      'Turn voice, audio and video messages into text with the transcribe command of the computer that runs the service. A message that fails is named with its reason, and the others still have their text.',
+      contentInputs.transcribeMessages,
+      contentOutputs.transcribeMessages,
+    ),
+    timeout: 60 * MINUTE,
+  },
   savePost: local(
     'savePost',
     'Save selected posts and original media to a consumer folder.',

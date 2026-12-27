@@ -10,6 +10,7 @@ import {
   telegramContract,
   testAdminContract,
   testRunnerContract,
+  windowContract,
 } from '@stitchgram/shared';
 import { z } from 'zod';
 import { agentOf } from './origin';
@@ -30,6 +31,7 @@ test('no operation has a field with the name of a common option', () => {
     activityContract,
     keysContract,
     keyContract,
+    windowContract,
   ].flatMap(({ endpoints }) =>
     Object.entries(endpoints).flatMap(([name, endpoint]) => {
       const input = 'input' in endpoint ? endpoint.input : undefined;
@@ -96,10 +98,17 @@ test('an agent takes the operator key only by name, and a narrow key or a person
   expect(using('operator', null)()).toEqual({ profile: 'local' });
   for (const token of ['tgk_narrow', 'tgt_narrow'])
     expect(using(token, 'Codex')()).toEqual({ profile: 'local' });
+  const several = profileStore(join(directory, 'operator'));
+  several.write('elsewhere', { url: 'http://127.0.0.1:2', token: 'x', timeoutMs: 1000 });
+  expect(using('operator', null)()).toEqual({ profile: 'local' });
+  expect(using('operator', 'Codex')).toThrow('"local" opens the whole Telegram account');
+  several.setDefault('elsewhere');
+  expect(using('operator', null)()).toEqual({ profile: 'elsewhere' });
   expect([
     agentOf({ CLAUDECODE: '1' }),
+    agentOf({ ANTIGRAVITY_AGENT: '1' }),
     agentOf({ AI_AGENT: 'robot' }),
     agentOf({ AI_AGENT: '' }),
     agentOf({}),
-  ]).toEqual(['Claude Code', 'robot', null, null]);
+  ]).toEqual(['Claude Code', 'Antigravity', 'robot', null, null]);
 });

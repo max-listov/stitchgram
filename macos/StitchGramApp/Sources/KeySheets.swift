@@ -28,7 +28,7 @@ struct GrantSheet: View {
   @State private var allowWrites: Bool
   @State private var allowMedia: Bool
   @State private var revoking = false
-  @State private var action = SheetAction()
+  @State private var action = StitchWork()
 
   init(store: ServiceStore, grant: Grant) {
     self.store = store
@@ -76,7 +76,7 @@ struct GrantSheet: View {
         Spacer()
         Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
         Button("Save") { action.run({ try await store.update(change) }, then: { dismiss() }) }
-          .keyboardShortcut(.defaultAction).disabled(!changed || action.working)
+          .keyboardShortcut(.defaultAction).disabled(!changed || action.isRunning)
       } else {
         Spacer()
         Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
@@ -111,7 +111,7 @@ struct NewKeySheet: View {
   @State private var writes = Bound.value(100)
   @State private var allowWrites = true
   @State private var allowMedia = false
-  @State private var action = SheetAction()
+  @State private var action = StitchWork()
 
   init(store: ServiceStore, account: String, bot: Peer? = nil, key: String? = nil) {
     self.store = store
@@ -159,9 +159,9 @@ struct NewKeySheet: View {
       Spacer()
       Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
       Button("Create Key") {
-        action.run({ key = try await store.issue(input(bot), for: account) }, then: {})
+        action.run { key = try await store.issue(input(bot), for: account) }
       }
-      .keyboardShortcut(.defaultAction).disabled(action.working || fields.contains(""))
+      .keyboardShortcut(.defaultAction).disabled(action.isRunning || fields.contains(""))
     }
   }
 
@@ -182,7 +182,7 @@ struct KeyReady<Title: View>: View {
   @State private var copied = false
 
   var body: some View {
-    SheetFrame(action: SheetAction()) {
+    SheetFrame(action: StitchWork()) {
       title()
     } content: {
       SwiftUI.Section {

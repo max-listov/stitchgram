@@ -3,16 +3,19 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import bigInt from 'big-integer';
+import type { RuntimeContext } from 'stitchkit/contract';
 import { createHandler, type ServiceDef } from 'stitchkit/server';
 import { Api } from 'teleproto';
 import { ChatKeyStore } from '../access/key-store';
 import { accountClaims } from '../accounts/claims';
 import { readAccounts } from '../accounts/config';
 import { accountRouter } from '../accounts/router';
+import { followDecisions } from '../activity/decisions';
 import { activityJournal } from '../activity/journal';
 import { ActivityStore } from '../activity/store';
 import { telegramAccount } from '../server/account';
 import { telegramSurface } from '../server/surface';
+import { appWindow } from '../window/window';
 import { offlineClient } from './fixture-client';
 import { TestStore } from './store';
 
@@ -46,6 +49,7 @@ export async function twoAccounts({
   const store = new ActivityStore(':memory:');
   const testStore = new TestStore(':memory:');
   const keyStore = new ChatKeyStore(':memory:', () => time.now);
+  followDecisions(store, keyStore);
   let calls: ServiceDef | undefined;
   const claim = accountClaims();
   const clients = {
@@ -94,6 +98,7 @@ export async function twoAccounts({
   });
   const accountService = router.route('account', services.account);
   calls = journal.record(accountService);
+  const decide = journal.record(router.route('keys', services.keys)).methods.decide;
   const surface = telegramSurface(
     accountService,
     SECRET,
@@ -116,6 +121,7 @@ export async function twoAccounts({
       store,
       source: { ...activity, service: router.route('activity', services.activity) },
       recipients: router.route('recipients', services.recipients),
+      window: appWindow({ store, approvals: () => keyStore.approvals() }),
     },
   );
   const handler = createHandler(surface.config);
@@ -152,6 +158,8 @@ export async function twoAccounts({
     store,
     testStore,
     keyStore,
+    /** `keys.decide` as this service calls it itself. */
+    decide: async (ctx: RuntimeContext) => decide?.handler(ctx),
     main,
     work,
     time,

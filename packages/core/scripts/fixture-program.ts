@@ -16,7 +16,7 @@ import { stitchGramVersion } from '../src/core/version';
  * The port 4999 is in use.
  */
 import { environment } from '../src/env';
-import type { ServiceManager } from '../src/host/manager';
+import type { ServiceManager } from '../src/host/managed';
 import { appConversation, cancelled } from '../src/operator/conversation';
 import { login, setup } from '../src/operator/setup';
 import type { SignInOptions, SignInResult } from '../src/operator/sign-in';
@@ -78,6 +78,12 @@ const commands: Record<string, () => unknown> = {
       JSON.parse(await text(process.stdin)),
     ),
   }),
+  service: () => ({
+    ...{ installed: true, running: true, startsAtBoot: true, pid: 1 },
+    ...{ unfinished: false, movePending: false },
+    plistPath: '/invented/com.stitchgram.service.plist',
+    logPath: '/invented/stitchgram-service.log',
+  }),
   remove_profile() {
     rmSync(profileStore(profiles).pathFor(options.name));
     return { removed: options.name };
@@ -87,7 +93,10 @@ const quiet = commands[command];
 if (quiet) {
   await Bun.sleep(pace);
   try {
-    if (!['update', 'uninstall', 'configure'].includes(command) && !options.confirm)
+    if (
+      !['update', 'uninstall', 'configure', 'service'].includes(command) &&
+      !options.confirm
+    )
       throw new Error('--confirm is missing');
     console.log(JSON.stringify(await quiet()));
     process.exit(0);
@@ -161,8 +170,13 @@ const manager: ServiceManager = {
   },
   restart: async () => ({}),
   stop: async () => ({}),
-  uninstall: async () => ({}),
-  status: async () => ({ installed: running, running, startsAtBoot: true }),
+  uninstall: async () => ({ serviceRemoved: true }),
+  status: async () => ({
+    installed: running,
+    running,
+    startsAtBoot: true,
+    unfinished: false,
+  }),
 };
 
 const person = appConversation(

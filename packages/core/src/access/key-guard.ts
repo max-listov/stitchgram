@@ -12,6 +12,7 @@ import { AppError } from 'stitchkit/contract';
 import type { ServiceDef } from 'stitchkit/server';
 import { z } from 'zod';
 import { failureOf } from '../activity/classify';
+import { callOriginOf } from '../activity/journal';
 import { bareName, type KnownPeer, type KnownPeers } from '../activity/peers';
 import { HttpError, notUsable } from '../core/errors';
 import type { VisibleChats } from '../service/operations';
@@ -209,6 +210,7 @@ export function guardChatKeys(service: ServiceDef, source: KeyGuardSource): Serv
       operation,
       input,
       messages,
+      conversation: callOriginOf(ctx).client?.conversation ?? null,
       chat: describe(key, String(to)),
       fields: [
         ...(from === undefined

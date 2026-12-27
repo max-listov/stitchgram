@@ -39,10 +39,3 @@ enum AppIdentity {
     return image
   }
 }
-
-/// The app shows a Dock icon only while its window is open.
-@MainActor
-enum DockPresence {
-  static func show() { StitchApp.showInDock() }
-  static func hide() { StitchApp.hideInDock() }
-}

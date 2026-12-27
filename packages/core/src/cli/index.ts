@@ -1,8 +1,10 @@
 #!/usr/bin/env bun
-import { createCli } from 'stitchkit/cli';
+import { createCli, defineSettingsCommand } from 'stitchkit/cli';
 import { bootstrapPackageProcess } from 'stitchkit/process/bootstrap';
 import { createAuthHook } from 'stitchkit/server';
 import { z } from 'zod';
+import { instructions } from '../core/instructions';
+import { stitchGramSettings } from '../core/settings';
 import { stitchGramVersion } from '../core/version';
 import { appCommands } from './app';
 import { commandSettings } from './present';
@@ -35,6 +37,7 @@ async function main() {
   await createCli({
     name: 'stitchgram',
     version: stitchGramVersion,
+    instructions,
     ...remoteSurface(store),
     globalOptions: cliGlobals,
     context: (identity) => ({ principal: identity }),
@@ -43,6 +46,7 @@ async function main() {
     commandSettings,
     commands: [
       ...serviceCommands,
+      defineSettingsCommand(stitchGramSettings()),
       statusCommand,
       ...profileCommands(store),
       ...appCommands,
@@ -50,5 +54,5 @@ async function main() {
   });
 }
 
-// The compiled CLI also serves the guard process of the system commands that it starts.
+// The program also starts as the guard of a command, and as a command that must not have the rights of the service.
 if (!bootstrapPackageProcess()) await main();

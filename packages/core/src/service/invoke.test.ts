@@ -6,7 +6,7 @@ import { AppError } from 'stitchkit/contract';
 import { Api } from 'teleproto';
 import { FloodWaitError, RPCError } from 'teleproto/errors';
 import { z } from 'zod';
-import { messageJson } from '../telegram/posts';
+import { messageJson } from '../telegram/messages';
 import { operationInvoker } from './invoke';
 
 test('published failure vocabulary preserves MTProto refusal certainty and wait, with no automatic replay', async () => {

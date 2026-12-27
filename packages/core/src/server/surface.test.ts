@@ -304,9 +304,9 @@ test('actual HTTP, CLI and MCP validate inputs and owner identity before the SDK
     );
     for (const value of [httpData, cliData, mcpData]) {
       expect(value.messages.at(0)?.text).toBe('Original text');
-      expect(value.messages.at(0)?.raw.entities).toMatchObject([
-        { offset: 0, length: 8 },
-      ]);
+      expect(value.messages.at(0)?.entities).toMatchObject([{ offset: 0, length: 8 }]);
+      expect(value.messages.at(0)?.author.id).toBe('123');
+      expect(value.messages.at(0)?.raw).toBeUndefined();
     }
     Object.defineProperty(found, 1, { value: undefined, configurable: true });
     const mixed = await remote.invoke('getMessages', {

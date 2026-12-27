@@ -16,6 +16,8 @@ const activityClient = z.object({
   user: z.string().nullable(),
   harness: z.string().nullable(),
   session: z.string().nullable(),
+  /** The app can be newer than the service for a moment. An earlier service does not send this field. */
+  conversation: z.string().nullish(),
   cwd: z.string().nullable(),
 });
 /** Read from the operating system for a caller on the service host. */
@@ -59,6 +61,8 @@ export const activityEntry = z.object({
   targetTitle: z.string().nullable(),
   /** Number of messages or files named by the input. */
   items: count.nullable(),
+  /** What the caller said about this step. An earlier service does not send it. */
+  purpose: z.string().nullish(),
   client: activityClient.nullable(),
   process: activityProcess.nullable(),
   /** MCP host name reported by the client. */
@@ -81,9 +85,11 @@ export const activityQuery = z.strictObject({
   inAccount: accountName.optional(),
   /** The exact name of a caller. */
   caller: z.string().min(1).max(500).optional(),
+  /** Every call from one conversation of an agent, by the ID that its runtime gave. */
+  conversation: z.string().min(1).max(200).optional(),
   /** Every call to one chat, by ID or username, also when the caller used its other name. */
   chat: z.string().trim().min(1).max(200).optional(),
-  /** Match operation, target, caller, project or error code. */
+  /** Match operation, purpose, target, caller, project or error code. */
   search: z.string().trim().min(1).max(200).optional(),
 });
 export const activityPage = z.object({

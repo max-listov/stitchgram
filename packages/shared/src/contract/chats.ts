@@ -16,7 +16,7 @@ export const chatEndpoints = {
   ),
   findChats: read(
     'findChats',
-    'Find people, groups and channels by name or username, known and public.',
+    'Find a person, group or channel by name or username. The chats of the account come first, also when the name is typed in the other alphabet or with a mistake, and then what Telegram finds in public.',
     chatInputs.findChats,
     chatOutputs.findChats,
   ),

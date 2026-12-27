@@ -3,7 +3,7 @@ title: Keys for chosen chats
 description: Give an agent or a program a few chats instead of the whole account, and approve what it writes.
 status: active
 created: 2026-12-22 16:46 +04:00
-updated: 2026-12-23 06:38 +04:00
+updated: 2026-12-26 13:41 +04:00
 type: architecture
 ---
 
@@ -61,6 +61,8 @@ With `writing: ask`, a write does not go to Telegram. The holder gets `APPROVAL_
 2. You allow or deny the write.
 3. **The service sends an allowed write itself, one time.** The holder must not repeat the call. The result comes from `approval_key`.
 
+A holder that no longer wants the write takes it back with `withdraw_key` and the same ID. After your decision this is refused.
+
 Before it sends, the service checks the key, its chats, its limits and the recipient list again. The write that goes out is the stored one. The holder cannot change it after you have read it. For a button you see its label. If the bot changes that button before your decision, the press is refused.
 
 ```sh
@@ -73,16 +75,17 @@ stitchgram decide_key --profile local --id "$APPROVAL_ID" --allow true
 | `waiting`, `running` | No decision yet, or the service is sending |
 | `succeeded` | Telegram accepted the write |
 | `denied`, `expired` | You refused, or nobody decided in one hour. Nothing was sent. |
+| `withdrawn` | The holder took it back. Nothing was sent. |
 | `refused`, `failed` | The write was not made. `code` has the reason. |
 | `unknown` | Telegram did not confirm. Check the chat. The service does not send again. |
 
-A key can have 20 open requests. The content of a request is erased from the disk when it is denied, sent or an hour old. The result stays for one hour and the record without content for seven days. If the service stops while it sends, the request becomes `unknown`.
+A key can have 20 open requests. The content of a request is erased from the disk when it is denied, withdrawn, sent or an hour old. The result stays for one hour and the record without content for seven days. If the service stops while it sends, the request becomes `unknown`.
 
 ### Who can decide
 
 Every agent on a computer can hold the operator key, so the key alone would let an agent approve itself.
 
-- **On macOS**, `decide` works only from the installed app. The [service checks](../../packages/core/src/access/owner-app.ts) which process holds the connection and that the same developer signed the app and the service. The app asks for Touch ID or the Mac password before it allows a write, so a program that controls the screen cannot press Allow for you. Deny needs no confirmation. The CLI gets `OWNER_APP_REQUIRED`.
+- **On macOS**, `decide` works only from the installed app. The [service checks](../../packages/core/src/access/owner-app.ts) which process holds the connection and that the same developer signed the app and the service. The app asks for Touch ID or the Mac password before it allows a write, so a program that controls the screen cannot press Allow for you. Deny needs no confirmation. The CLI gets `OWNER_APP_REQUIRED`. A program such as StitchMux can bring a decision [on the socket of the service](activity-journal.md#steps-for-a-program-that-shows-the-conversation). The service then asks you through the app before it allows anything.
 - **On Linux** there is no app, and the operator key decides. Do not give that key to an agent whose writes you want to approve.
 
 `decide` is not an MCP tool on any system.

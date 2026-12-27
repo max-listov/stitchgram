@@ -4,19 +4,19 @@ import { change, effect, read } from './endpoint';
 export const messageEndpoints = {
   getMessages: read(
     'getMessages',
-    'Read original messages by explicit IDs.',
+    'Read messages by explicit IDs, each with its author, topic and the message that it answers.',
     messageInputs.getMessages,
     messageOutputs.getMessages,
   ),
   iterMessages: read(
     'iterMessages',
-    'Read one bounded history page, filtered by sender, date, kind, topic, text or post comments; returns a resume cursor.',
+    'Read one page of history, oldest first, each message with its author, topic and the message that it answers. Filter by sender, date, kind, topic, text or post comments. For a whole period, use saveHistory.',
     messageInputs.iterMessages,
     messageOutputs.iterMessages,
   ),
   searchGlobal: read(
     'searchGlobal',
-    'Search accessible account dialogs.',
+    'Search the messages of every chat of the account.',
     messageInputs.searchGlobal,
     messageOutputs.searchGlobal,
   ),

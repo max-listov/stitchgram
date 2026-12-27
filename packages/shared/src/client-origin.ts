@@ -15,6 +15,8 @@ export const clientOrigin = z.strictObject({
   harness: label.max(80).optional(),
   /** Address or ID of the session in that runtime. */
   session: label.optional(),
+  /** ID of the conversation in that runtime. It stays the same when the session has a name of its own. */
+  conversation: label.optional(),
   /** Working directory of the caller on its own machine. */
   cwd: z.string().min(1).max(1024).optional(),
 });

@@ -9,7 +9,7 @@ struct ConnectionsSection: View {
   let store: ServiceStore
   @State private var sheet: Sheet?
   @State private var removing: Profile?
-  @State private var action = SheetAction()
+  @State private var action = StitchWork()
 
   var body: some View {
     SwiftUI.Section {
@@ -31,7 +31,7 @@ struct ConnectionsSection: View {
           .accessibilityAddTraits(profile == store.profile ? .isSelected : [])
           Menu {
             Button("Copy Address") { Clipboard.copy(profile.url.absoluteString) }
-            if Tool.place != nil {
+            if Tool.program != nil {
               Button("Replace Key…") { sheet = .key(profile) }
               // The service on this Mac writes its own connection.
               if !(profile.name == "local" && LocalService.isInstalled) {
@@ -43,10 +43,10 @@ struct ConnectionsSection: View {
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("More for \(profile.name)")
         }
       }
-      if Tool.place != nil { Button("Add Connection…") { sheet = .new } }
+      if Tool.program != nil { Button("Add Connection…") { sheet = .new } }
       if let failure = action.failure { FailureLine(text: failure) }
     } header: { Text("Connections") } footer: {
-      Text(Tool.place == nil
+      Text(Tool.program == nil
         ? "The StitchGram program saves connections, and it is not on this Mac."
         : "A service on another computer works the same way. You need its address and its owner key.")
     }
@@ -58,7 +58,7 @@ struct ConnectionsSection: View {
     }
     .confirmationDialog("Remove the connection “\(removing?.name ?? "")”?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                         presenting: removing) { profile in
-      Button("Remove Connection", role: .destructive) { action.run({ try await store.forget(profile) }, then: {}) }
+      Button("Remove Connection", role: .destructive) { action.run { try await store.forget(profile) } }
     } message: { _ in Text("The service continues to work. Programs on this Mac that use this connection lose it.") }
   }
 }
@@ -70,7 +70,7 @@ struct ConnectionSheet: View {
   @State private var name: String
   @State private var address: String
   @State private var key = ""
-  @State private var action = SheetAction()
+  @State private var action = StitchWork()
 
   init(store: ServiceStore, current: Profile? = nil, name: String = "", address: String = "") {
     self.store = store
@@ -107,7 +107,7 @@ struct ConnectionSheet: View {
         guard let url else { return }
         action.run({ try await store.save(name, url: url, token: cleanKey) }, then: { dismiss() })
       }
-      .keyboardShortcut(.defaultAction).disabled(action.working || taken || !ServiceAccount.isName(name) && current == nil || url == nil || cleanKey.isEmpty)
+      .keyboardShortcut(.defaultAction).disabled(action.isRunning || taken || !ServiceAccount.isName(name) && current == nil || url == nil || cleanKey.isEmpty)
     }
   }
 

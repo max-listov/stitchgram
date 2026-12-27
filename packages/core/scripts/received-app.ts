@@ -1,6 +1,6 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { runNativeCommand } from 'stitchkit/process';
+import { runTextCommand } from 'stitchkit/process';
 import {
   inspectMacosApp,
   resolveSigningIdentity,
@@ -15,19 +15,13 @@ import { APP } from '../src/macos/app/identity';
  */
 export async function receivedApp(archive: string, work: string) {
   const folder = join(work, 'received.noindex');
-  const { exitCode, stderr } = await runNativeCommand({
+  await runTextCommand({
     executable: '/usr/bin/ditto',
     args: ['-x', '-k', archive, folder],
     envPolicy: 'ambient',
     ownerLoss: 'terminate',
     timeoutMs: 60_000,
-    capture: true,
-    maxOutputBytes: 64 * 1024,
   });
-  if (exitCode !== 0)
-    throw new Error(
-      `${archive} was not unpacked: ${new TextDecoder().decode(stderr).trim()}`,
-    );
   const names = readdirSync(folder);
   if (names.length !== 1 || names[0] !== `${APP.name}.app`)
     throw new Error(`${archive} has to contain ${APP.name}.app and nothing else.`);

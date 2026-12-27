@@ -56,15 +56,50 @@ const migrations = defineSqliteMigrations([
     name: 'clean-names',
     statements: ['CREATE TABLE names_to_clean(mark INTEGER)'],
   },
+  {
+    version: 5,
+    name: 'conversation',
+    statements: [
+      'ALTER TABLE activity ADD COLUMN conversation TEXT',
+      'ALTER TABLE activity ADD COLUMN purpose TEXT',
+      'CREATE INDEX activity_conversation ON activity(conversation, id)',
+    ],
+  },
+  // The number of a request stays only until the write has ended.
+  {
+    version: 6,
+    name: 'asked-owner',
+    statements: [
+      'ALTER TABLE activity ADD COLUMN open_request TEXT',
+      'ALTER TABLE activity ADD COLUMN asked TEXT',
+      'CREATE INDEX activity_open_request ON activity(open_request) WHERE open_request IS NOT NULL',
+    ],
+  },
 ]);
 
 export type ActivityStart = Omit<
   ActivityEntry,
   'id' | 'at' | 'durationMs' | 'outcome' | 'code' | 'caller' | 'origin'
 >;
-export type ActivityFinish = Pick<ActivityEntry, 'outcome' | 'code'>;
+export type ActivityFinish = Pick<ActivityEntry, 'outcome' | 'code'> & {
+  /** The request that the call left for the owner. */
+  request?: string;
+};
+/**
+ * What the owner said to a write that asked. The record of the call keeps its own result, which is
+ * the refusal, and `outcome` with `code` tells how the write ended.
+ */
+const askedOwner = activityEntry.pick({ outcome: true, code: true }).extend({
+  state: z.enum(['waiting', 'allowed', 'denied', 'expired', 'withdrawn']),
+  /** When it was decided. */
+  at: z.number().nullable(),
+});
+export type AskedOwner = z.infer<typeof askedOwner>;
 
 const json = z.string().transform((value) => JSON.parse(value));
+const openRequest = z
+  .object({ id: z.number(), open_request: z.string(), asked: json.pipe(askedOwner) })
+  .transform(({ id, open_request, asked }) => ({ id, request: open_request, asked }));
 const row = z
   .object({
     id: z.number(),
@@ -90,6 +125,7 @@ const row = z
     chat_key: json.nullable(),
     mcp_client: z.string().nullable(),
     address: z.string().nullable(),
+    purpose: z.string().nullish(),
   })
   .transform(({ duration, lease, chat_key, target_title, mcp_client, ...rest }) => ({
     ...rest,
@@ -161,8 +197,9 @@ export class ActivityStore {
       this.db
         .query(
           `INSERT INTO activity(at,duration,service,operation,action,kind,outcome,code,caller,origin,
-						transport,principal,lease,target,target_title,items,client,process,mcp_client,address,account,chat_key)
-					VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+						transport,principal,lease,target,target_title,items,client,process,mcp_client,address,account,chat_key,
+						conversation,purpose)
+					VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
         )
         .get(
           this.now(),
@@ -187,6 +224,8 @@ export class ActivityStore {
           entry.address,
           entry.account,
           stringify(entry.key),
+          entry.client?.conversation ?? null,
+          entry.purpose ?? null,
         ),
     );
     if (++this.sincePrune >= PRUNE_EVERY) this.prune();
@@ -200,11 +239,43 @@ export class ActivityStore {
   refuse(entry: ActivityStart, code: string): number {
     return this.insert(entry, { outcome: 'refused', code }, 0);
   }
-  finish(id: number, result: ActivityFinish) {
+  finish(id: number, { outcome, code, request }: ActivityFinish) {
+    const asked: AskedOwner | null = request
+      ? { state: 'waiting', at: null, outcome, code }
+      : null;
     this.db
-      .query('UPDATE activity SET outcome=?, code=?, duration=MAX(0,?-at) WHERE id=?')
-      .run(result.outcome, result.code, this.now(), id);
+      .query(
+        'UPDATE activity SET outcome=?, code=?, duration=MAX(0,?-at), open_request=?, asked=? WHERE id=?',
+      )
+      .run(outcome, code, this.now(), request ?? null, stringify(asked), id);
     this.changed();
+  }
+  /** The writes that wait for the owner or were allowed and still run. */
+  openRequests() {
+    return z
+      .array(openRequest)
+      .parse(
+        this.db
+          .query(
+            'SELECT id, open_request, asked FROM activity WHERE open_request IS NOT NULL',
+          )
+          .all(),
+      );
+  }
+  settle(id: number, asked: AskedOwner) {
+    this.db
+      .query(
+        'UPDATE activity SET asked=?, open_request=IIF(?, open_request, NULL) WHERE id=?',
+      )
+      .run(JSON.stringify(asked), asked.outcome === 'running', id);
+    this.changed();
+  }
+  /** Null for a call that asked for nobody. */
+  asked(id: number): AskedOwner | null {
+    const found = this.db.query('SELECT asked FROM activity WHERE id=?').get(id);
+    return found
+      ? z.object({ asked: json.pipe(askedOwner).nullable() }).parse(found).asked
+      : null;
   }
   /** Attach the process that owns the connection once the system reports it. */
   identify(id: number, process: NonNullable<ActivityEntry['process']>) {
@@ -245,6 +316,10 @@ export class ActivityStore {
       where.push('caller=?');
       values.push(query.caller);
     }
+    if (query.conversation) {
+      where.push('conversation=?');
+      values.push(query.conversation);
+    }
     if (chat) {
       const names = chat.flatMap((name) => [name, `@${name}`]);
       where.push(`target COLLATE NOCASE IN (${names.map(() => '?').join(',')})`);
@@ -254,6 +329,7 @@ export class ActivityStore {
       const columns = [
         'operation',
         'action',
+        'purpose',
         'target',
         'target_title',
         'caller',

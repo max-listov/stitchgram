@@ -2,23 +2,10 @@ import { expect, test } from 'bun:test';
 import { Api } from 'teleproto';
 import { z } from 'zod';
 import { twoAccounts } from '../testing/fixture-accounts';
-import { fixture, textMessage, withFriend } from '../testing/fixture-client';
+import { dialogOf, fixture, textMessage, withFriend } from '../testing/fixture-client';
 
 const withCodes = new Api.PeerUser({ userId: fixture.codes.id });
 const CODE = 'Login code: 24680';
-const settings = new Api.PeerNotifySettings({});
-const dialog = (peer: Api.TypePeer, topMessage: number) =>
-  new Api.Dialog({
-    peer,
-    topMessage,
-    readInboxMaxId: 0,
-    readOutboxMaxId: 0,
-    unreadCount: 1,
-    unreadMentionsCount: 0,
-    unreadReactionsCount: 0,
-    unreadPollVotesCount: 0,
-    notifySettings: settings,
-  });
 const messages = () => [
   textMessage(13, withCodes, CODE),
   textMessage(11, withFriend, 'See you at ten'),
@@ -27,7 +14,7 @@ const users = [fixture.codes, fixture.friend];
 const telegram = (request: Api.AnyRequest) => {
   if (request instanceof Api.messages.GetDialogs)
     return new Api.messages.Dialogs({
-      dialogs: [dialog(withCodes, 13), dialog(withFriend, 11)],
+      dialogs: [dialogOf(withCodes, 13, 1), dialogOf(withFriend, 11, 1)],
       messages: messages(),
       topics: [],
       chats: [],

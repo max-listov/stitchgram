@@ -72,3 +72,16 @@ test('only IDs and usernames from known dialogs lead to a photo', () => {
   expect(peers.id('me')).toBe('me');
   expect(peers.id('@somebody_else')).toBeNull();
 });
+
+test('the chat with oneself is named as in Telegram', () => {
+  const peers = new KnownPeers();
+  peers.self = '42';
+  peers.add({ id: '42', title: 'Owner', username: 'owner', kind: 'person' });
+  peers.add({ id: '5', title: 'Nina', username: null, kind: 'person' });
+  expect([peers.title('@owner'), peers.title('me'), peers.title('5')]).toEqual([
+    'Saved Messages',
+    'Saved Messages',
+    'Nina',
+  ]);
+  expect(peers.get('42')?.title).toBe('Saved Messages');
+});

@@ -2,17 +2,17 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { programPath } from '../host/service';
 
+const program = join(import.meta.dir, 'index.ts');
 let home = '';
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'stitchgram-profiles-'));
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
-/** Starts the program like the app does: the file itself, with Bun in the PATH. */
+/** Starts the sources, and never the program that is installed here. */
 async function run(args: string[], input = '') {
-  const child = Bun.spawn([programPath(), ...args, '--json'], {
+  const child = Bun.spawn([process.execPath, program, ...args, '--json'], {
     env: { HOME: home, PATH: `${join(process.execPath, '..')}:/usr/bin:/bin` },
     stdin: new Blob([input]),
     stdout: 'pipe',

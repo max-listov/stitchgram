@@ -6,7 +6,7 @@ import { readEnvFile } from 'stitchkit/env/file';
 import { writeFileAtomicSync } from 'stitchkit/files';
 import { readAccounts, rememberAccount } from '../accounts/config';
 import type { Sessions } from '../core/session';
-import type { ServiceManager } from '../host/manager';
+import type { ServiceManager } from '../host/managed';
 import type { ApiKeys, Conversation } from './conversation';
 import type { SignInOptions, SignInResult } from './sign-in';
 

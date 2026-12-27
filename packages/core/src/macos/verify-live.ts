@@ -1,19 +1,15 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import { readLaunchdPlist } from 'stitchkit/service-host';
 import {
   type VerifiedBundleSignature,
   verifyProcessSubtreeResponsibility,
 } from 'stitchkit/service-host/macos';
 import { z } from 'zod';
-import { verifyStitchGramBundleSignature } from './bundle';
-import {
-  inspectStitchGramLaunchdJob,
-  LEGACY_DEVKIT_LABEL,
-  servicePlistPath,
-} from './launchd';
+import { foldersOf, installedProgram, localProfileFile } from '../core/paths';
+import { PROCESSES, verifyStitchGramBundleSignature } from './bundle';
+import { inspectStitchGramLaunchdJob, servicePlistPath } from './launchd';
 import {
   defaultExpectedOwner,
   type ExpectedMacServiceOwner,
@@ -159,26 +155,34 @@ function readTcpListeners(port: number) {
   return listeners;
 }
 
-function readMatchingServerPids(expected: ExpectedMacServiceOwner): number[] {
-  const ps = runCmd(['ps', '-axo', 'pid=,command=']);
-  const pids: number[] = [];
-  for (const line of ps.stdout.split('\n')) {
-    const match = line.trim().match(/^(\d+)\s+(.+)$/);
-    if (!match?.[1] || !match[2]) continue;
-    const pid = Number(match[1]);
-    const cmd = match[2];
-    if (!cmd.includes(expected.serverEntry)) continue;
-    if (cmd.includes('stitchgram-launcher') || cmd.includes('stitchdevkit-launcher'))
-      continue;
-    const lsofCwd = runCmd(['lsof', '-a', '-p', String(pid), '-d', 'cwd', '-Fn']);
-    const cwdLine = lsofCwd.stdout.split('\n').find((entry) => entry.startsWith('n'));
-    if (cwdLine?.slice(1) === expected.workingDirectory) pids.push(pid);
-  }
-  return pids;
+interface RunningProcess {
+  pid: number;
+  parent: number;
+  /** The file that runs. macOS shows its name to a person. */
+  path: string;
+}
+
+function readProcesses(): RunningProcess[] {
+  return runCmd(['ps', '-axo', 'pid=,ppid=,comm='])
+    .stdout.split('\n')
+    .flatMap((line) => {
+      const [, pid, parent, path] = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line) ?? [];
+      return path ? [{ pid: Number(pid), parent: Number(parent), path }] : [];
+    });
+}
+
+/** The processes under `root` whose names do not start with the name of the product. */
+function strangersUnder(root: number, all: RunningProcess[]): string[] {
+  return all
+    .filter(({ parent }) => parent === root)
+    .flatMap(({ pid, path }) => [
+      ...(basename(path).startsWith(`${PROCESSES.product}-`) ? [] : [path]),
+      ...strangersUnder(pid, all),
+    ]);
 }
 
 function readSqliteOwnerPids(): number[] {
-  const dbPath = join(homedir(), '.local', 'share', 'stitchgram', 'testing.sqlite');
+  const dbPath = join(foldersOf().data, 'testing.sqlite');
   if (!existsSync(dbPath)) return [];
   const res = runCmd(['lsof', '-t', dbPath]);
   return res.stdout
@@ -218,7 +222,7 @@ const servicePlist = z.object({
 
 async function readHttpAndCli(expected: ExpectedMacServiceOwner) {
   const origin = `http://${expected.host}:${expected.port}`;
-  const profilePath = join(homedir(), '.config', 'stitchgram', 'profiles', 'local.json');
+  const profilePath = localProfileFile();
   let token: string | null = null;
   let profileUrl: string | null = null;
   if (existsSync(profilePath)) {
@@ -258,8 +262,7 @@ async function readHttpAndCli(expected: ExpectedMacServiceOwner) {
       authStatus = 0;
     }
   }
-  const cliBin =
-    Bun.which('stitchgram') ?? join(homedir(), '.local', 'bin', 'stitchgram');
+  const cliBin = Bun.which('stitchgram') ?? installedProgram;
   const cli = runCmd([cliBin, 'eventsStatus', '--profile', 'local', '--json']);
   let cliEventsOk = false;
   if (cli.exitCode === 0) {
@@ -287,21 +290,18 @@ async function readHttpAndCli(expected: ExpectedMacServiceOwner) {
 function readLoginItems(expected: ExpectedMacServiceOwner) {
   const result = runCmd(['sfltool', 'dumpbtm']);
   const text = result.exitCode === 0 ? result.stdout : '';
-  return {
-    entries: parseBtmEntries(text, expected.btmIdentifier),
-    legacyEntries: parseBtmEntries(text, expected.legacyBtmIdentifier),
-  };
+  return parseBtmEntries(text, expected.btmIdentifier);
 }
 
 export async function verifyLiveMacService(
   options: { loginItem: boolean },
   expected: ExpectedMacServiceOwner = defaultExpectedOwner(),
 ) {
-  const launchd = await inspectStitchGramLaunchdJob(expected.label);
-  const legacyLaunchd = await inspectStitchGramLaunchdJob(LEGACY_DEVKIT_LABEL);
+  const launchd = await inspectStitchGramLaunchdJob();
   const listeners = readTcpListeners(expected.port);
   const mainPid = launchd.pid ?? 0;
   const listenerPid = listeners[0]?.pid ?? 0;
+  const processes = readProcesses();
   const subtree =
     mainPid > 1
       ? await verifyProcessSubtreeResponsibility({
@@ -318,15 +318,14 @@ export async function verifyLiveMacService(
 
   const snapshot: ServiceOwnerSnapshot = {
     plist: rawPlist ? { ...servicePlist.parse(rawPlist), mode: plistMode } : null,
-    legacyDevkitPlistPresent: existsSync(
-      join(dirname(servicePlistPath), `${LEGACY_DEVKIT_LABEL}.plist`),
-    ),
-    legacyDevkitLaunchdLoaded: legacyLaunchd.loaded,
     bundle: await readBundleInfo(expected.appPath, expected.bundleId),
     process: {
       launchd,
       listeners,
-      serverPids: readMatchingServerPids(expected),
+      serverPids: processes
+        .filter(({ path }) => path === expected.servicePath)
+        .map(({ pid }) => pid),
+      strangers: mainPid > 1 ? strangersUnder(mainPid, processes) : [],
       sqlitePids: readSqliteOwnerPids(),
       mainPpid: readProcessPpid(mainPid),
       listenerPpid: readProcessPpid(listenerPid),

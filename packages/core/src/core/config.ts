@@ -2,6 +2,7 @@ import { defineEnv, secret } from 'stitchkit/env';
 import { readEnvFile } from 'stitchkit/env/file';
 import { z } from 'zod';
 import { runtimePath } from './paths';
+import { effectiveApiHost, effectiveApiPort } from './settings';
 
 export const serviceEnv = defineEnv({
   TG_API_ID: z.coerce.number().int().positive(),
@@ -12,14 +13,15 @@ export const serviceEnv = defineEnv({
   API_AUTH_TOKEN: secret(z.string().trim().default('')),
 });
 
+const envFile = runtimePath('.env');
 const env = serviceEnv.load({
-  file: readEnvFile(runtimePath('.env')),
+  file: readEnvFile(envFile),
 });
 
 export const config = {
   apiId: env.TG_API_ID,
   apiHash: env.TG_API_HASH,
-  apiHost: env.API_HOST,
-  apiPort: env.API_PORT,
+  apiHost: effectiveApiHost({ envFilePath: envFile }),
+  apiPort: effectiveApiPort({ envFilePath: envFile }),
   apiAuthToken: env.API_AUTH_TOKEN,
 };

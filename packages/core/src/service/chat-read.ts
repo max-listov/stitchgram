@@ -1,9 +1,15 @@
 import { Api, type TelegramClient, utils } from 'teleproto';
+import { RPCError } from 'teleproto/errors';
+import { bareName } from '../activity/peers';
 import { describePeer } from '../activity/telegram-peers';
 import { refusal } from '../core/errors';
 import { isBasicGroup, isChannel, personJson } from '../telegram/chat';
+import { nameDifference } from '../telegram/chat-names';
+import { GENERAL_TOPIC } from '../telegram/messages';
 import { peer } from '../telegram/peer';
-import type { OperationInput, OperationsOf } from './operations';
+import { SERVICE_CHAT } from '../telegram/service-chat';
+import type { OperationInput, OperationOutput, OperationsOf } from './operations';
+import { ownChats } from './own-chats';
 
 type Role = 'owner' | 'admin' | 'member' | 'banned';
 const matches = (search: string | undefined) => {
@@ -59,11 +65,23 @@ function membersOf(
   });
 }
 
+/** Telegram refuses to search for one or two letters. The chats of the account are still found by them. */
+async function searchTelegram(client: TelegramClient, q: string, limit: number) {
+  try {
+    return await client.invoke(new Api.contacts.Search({ q, limit }));
+  } catch (error) {
+    if (error instanceof RPCError && error.errorMessage === 'QUERY_TOO_SHORT')
+      return null;
+    throw error;
+  }
+}
+
 export function chatReadService(
   client: TelegramClient,
 ): OperationsOf<
   'getMe' | 'getChat' | 'findChats' | 'listContacts' | 'listMembers' | 'listTopics'
 > {
+  const chatsOfAccount = ownChats(client);
   return {
     async getMe() {
       const me = await client.getMe();
@@ -112,17 +130,38 @@ export function chatReadService(
       };
     },
     async findChats(p) {
-      const found = await client.invoke(
-        new Api.contacts.Search({ q: p.query, limit: p.limit }),
+      const [mine, found] = await Promise.all([
+        chatsOfAccount(),
+        searchTelegram(client, p.query, p.limit),
+      ]);
+      const typed = /^(@|(https?:\/\/)?(www\.)?t\.me\/)/i.test(p.query)
+        ? bareName(p.query)
+        : p.query;
+      const own = mine
+        .flatMap((chat) => {
+          const difference =
+            chat.id === typed ? 0 : nameDifference(typed, [chat.title, chat.username]);
+          return difference === null ? [] : [{ ...chat, difference }];
+        })
+        // Equal names keep the order of the list: the most recent chat first.
+        .sort((a, b) => a.difference - b.difference);
+      const chats: OperationOutput<'findChats'>['chats'] = own.map(
+        ({ difference, ...chat }) => ({ ...chat, known: true, exact: difference === 0 }),
       );
-      const known = new Set(found.myResults.map((id) => utils.getPeerId(id)));
-      const chats = [];
-      for (const entity of [...found.users, ...found.chats]) {
+      const contacts = new Set(found?.myResults.map((id) => utils.getPeerId(id)));
+      const listed = new Set([SERVICE_CHAT, ...chats.map(({ id }) => id)]);
+      const ofTelegram: typeof chats = [];
+      for (const entity of [...(found?.users ?? []), ...(found?.chats ?? [])]) {
         const chat = describePeer(utils.getPeerId(entity), undefined, entity);
-        if (chat) chats.push({ ...chat, known: known.has(chat.id) });
+        if (!chat || listed.has(chat.id)) continue;
+        ofTelegram.push({
+          ...chat,
+          known: contacts.has(chat.id),
+          exact: nameDifference(typed, [chat.title, chat.username]) === 0,
+        });
       }
-      chats.sort((a, b) => Number(b.known) - Number(a.known));
-      return { ok: true, chats: chats.slice(0, p.limit) };
+      ofTelegram.sort((a, b) => Number(b.known) - Number(a.known));
+      return { ok: true, chats: [...chats, ...ofTelegram].slice(0, p.limit) };
     },
     async listContacts(p) {
       const contacts = (await client.getContacts())
@@ -188,18 +227,19 @@ export function chatReadService(
         search: p.search,
         limit: p.limit,
       });
+      const topics = page.topics.filter((topic) => topic instanceof Api.ForumTopic);
+      // Telegram always returns the topic General and counts it only in a search.
+      const uncounted = !p.search && topics.some(({ id }) => id === GENERAL_TOPIC);
       return {
         ok: true,
-        total: page.count,
-        topics: page.topics
-          .filter((topic) => topic instanceof Api.ForumTopic)
-          .map((topic) => ({
-            id: topic.id,
-            title: topic.title,
-            closed: topic.closed === true,
-            pinned: topic.pinned === true,
-            unread: topic.unreadCount,
-          })),
+        total: page.count + (uncounted ? 1 : 0),
+        topics: topics.map((topic) => ({
+          id: topic.id,
+          title: topic.title,
+          closed: topic.closed === true,
+          pinned: topic.pinned === true,
+          unread: topic.unreadCount,
+        })),
       };
     },
   };

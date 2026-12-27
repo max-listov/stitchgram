@@ -1,26 +1,39 @@
-import { homedir } from 'node:os';
+import './private-output';
 import { join } from 'node:path';
 import { type BunServerHandle, createServer, type ServiceDef } from 'stitchkit/server';
+import { askMacosWindow, createMacosOwnerAsks } from 'stitchkit/service-host/macos';
 import { ChatKeyStore } from '../access/key-store';
+import { heardDecision } from '../access/keys';
+import { ownerAsksService } from '../access/owner-asks';
 import { backgroundAccount } from '../accounts/background';
 import { accountClaims } from '../accounts/claims';
 import { readAccounts } from '../accounts/config';
 import { accountRouter } from '../accounts/router';
+import { followDecisions } from '../activity/decisions';
 import { activityJournal, observeConnection } from '../activity/journal';
 import type { ActivitySource } from '../activity/service';
 import { ActivityStore } from '../activity/store';
 import { createTelegramApplication } from '../core/application';
 import { config } from '../core/config';
 import { createLogger } from '../core/logger';
-import { stateRoot } from '../core/paths';
+import { commandPrefix, foldersOf, stateRoot } from '../core/paths';
 import { safeCause } from '../core/safe-cause';
 import { accountSessions, sessionRejection } from '../core/session';
+import { requireUnused } from '../host/port';
+import { APP } from '../macos/app/identity';
+import { installedApp, place } from '../macos/app/install';
+import { ownTeam } from '../macos/team';
+import { openOnMac } from '../programs/chat-link';
+import { outsideDecision } from '../programs/decide';
+import { openProgramSocket } from '../programs/socket';
+import { agentSteps } from '../programs/steps';
+import { programSocket } from '../programs/stitchmux';
 import { createTelegramClient } from '../telegram/client';
 import { observeTelegramConnection } from '../telegram/connection';
 import { TestStore } from '../testing/store';
+import { appWindow } from '../window/window';
 import { telegramAccount } from './account';
 import { managedOperatorKey } from './operator-key';
-import { keepLogPrivate } from './private-output';
 import { telegramSurface } from './surface';
 
 const log = createLogger('stitchgram:server');
@@ -32,10 +45,14 @@ if (
   throw new Error('API_AUTH_TOKEN is required when API_HOST is not localhost.');
 }
 
-const stateDirectory = join(homedir(), '.local/share/stitchgram');
+// One service owns the session, so a second one ends before it opens the databases or connects to Telegram.
+requireUnused(config.apiPort, config.apiHost);
+
+const stateDirectory = foldersOf().data;
 const testStore = new TestStore(join(stateDirectory, 'testing.sqlite'));
 const store = new ActivityStore(join(stateDirectory, 'activity.sqlite'));
 const keyStore = new ChatKeyStore(join(stateDirectory, 'access.sqlite'));
+followDecisions(store, keyStore);
 const operatorKey = managedOperatorKey(config.apiAuthToken, config.apiPort);
 const [mainFiles, ...extraFiles] = readAccounts(stateRoot);
 
@@ -73,6 +90,8 @@ const keys: Parameters<typeof telegramAccount>[0]['keys'] = {
 };
 /** The account operations with their router and journal. Set when the listener starts. */
 let accountCalls: ServiceDef | undefined;
+/** `keys.decide` with its journal, for a decision that comes from another program. */
+let decideCall: ServiceDef['methods'][string] | undefined;
 const sessions = accountSessions(stateRoot);
 const createClient = (options: { account: string; signal?: AbortSignal }) =>
   createTelegramClient({
@@ -132,6 +151,13 @@ const recorder = activityJournal({
   chatKey: (id) => keyStore.get(id),
 });
 
+const owner = createMacosOwnerAsks({
+  app: place(installedApp()),
+  teamIdentifier: ownTeam,
+  installHint: `Install it: ${commandPrefix} app install`,
+});
+const window = appWindow({ store, approvals: () => keyStore.approvals() });
+
 /** Ends a connection attempt that hangs, so a stop does not wait for Telegram. */
 const starting = new AbortController();
 const { app, admission } = createTelegramApplication({
@@ -144,6 +170,8 @@ const { app, admission } = createTelegramApplication({
     if (!activity) throw new Error('The main account has no journal');
     const accountService = router.route('account', services.account);
     accountCalls = recorder.record(accountService);
+    const keysService = router.route('keys', services.keys);
+    decideCall = recorder.record(keysService).methods.decide;
     const surface = telegramSurface(
       accountService,
       operatorKey,
@@ -163,7 +191,7 @@ const { app, admission } = createTelegramApplication({
         testAdmin: router.route('testAdmin', services.testAdmin),
         test: router.route('test', services.test),
         chats: {
-          keys: router.route('keys', services.keys),
+          keys: keysService,
           key: router.route('key', services.key),
           writes: (id) => keyStore.get(id).writing !== 'deny',
         },
@@ -177,6 +205,7 @@ const { app, admission } = createTelegramApplication({
         store,
         source: { ...activity, service: router.route('activity', services.activity) },
         recipients: router.route('recipients', services.recipients),
+        window,
       },
     );
     const server = createServer({
@@ -204,10 +233,62 @@ const { app, admission } = createTelegramApplication({
   },
 });
 
+/** A program such as StitchMux waits ten seconds for an answer. */
+const APP_START_MS = 8_000;
+/** A person has clicked, so the app gets the keyboard at once. Then its window goes to the request. */
+async function openRequest(id: string) {
+  if (!(await openOnMac('-b', APP.bundleId))) return false;
+  return reachesApp(() => window.showRequest(id));
+}
+/** Asks the app of this Mac, and starts one that is closed without its window. */
+async function reachesApp(ask: () => Promise<unknown>) {
+  try {
+    await askMacosWindow({ ask, app: place(installedApp()), startMs: APP_START_MS });
+    return true;
+  } catch (error) {
+    log.warn('the app did not answer', { cause: safeCause(error) });
+    return false;
+  }
+}
+const steps = agentSteps({
+  store,
+  owner,
+  approvals: () => keyStore.approvals(),
+  accountOf: (keyId) =>
+    accounts.find(({ id }) => id === keyStore.get(keyId).account)?.name ?? null,
+  chat: (name, target) =>
+    accounts.find((account) => account.name === name)?.activity?.chat(target) ?? null,
+  desktop:
+    process.platform === 'darwin'
+      ? {
+          openLink: (url) => openOnMac(url),
+          openRequest,
+          decide: outsideDecision({
+            owner,
+            store: keyStore,
+            async decide(input, by) {
+              if (!decideCall) throw new Error('The keys service is not ready');
+              await decideCall.handler(heardDecision(input, by));
+            },
+          }),
+        }
+      : null,
+});
+let programs: Awaited<ReturnType<typeof openProgramSocket>> | undefined;
+/** Telegram works without it, so a failure here is only logged. */
+async function answerPrograms() {
+  try {
+    programs = await openProgramSocket(programSocket(), [
+      ...steps.services,
+      ...(process.platform === 'darwin' ? [ownerAsksService(owner)] : []),
+    ]);
+  } catch (error) {
+    log.error('programs of this user get no steps', { cause: safeCause(error) });
+  }
+}
+
 /** The content of an undecided write must not outlive its hour, also when nobody asks. */
 const sweep = setInterval(() => keyStore.sweep(), 60_000);
-const trim = setInterval(keepLogPrivate, 60_000);
-trim.unref();
 const forget = setInterval(() => testStore.prune(), 24 * 60 * 60_000);
 forget.unref();
 const end = Promise.withResolvers<void>();
@@ -218,9 +299,14 @@ const stop = () => {
   stopping = true;
   starting.abort(new Error('The service is stopping'));
   clearInterval(sweep);
-  clearInterval(trim);
   clearInterval(forget);
-  void Promise.all([app.shutdown(), ...extras.map(({ background }) => background.stop())])
+  steps.close();
+  owner.close();
+  void Promise.all([
+    app.shutdown(),
+    ...extras.map(({ background }) => background.stop()),
+    programs?.close(),
+  ])
     .then(([result]) => {
       const { outcome, cleanupComplete, pendingOperations, durationMs } = result;
       log.info('application stopped', {
@@ -269,6 +355,7 @@ async function start() {
     process.exit(1);
   }
   for (const { background } of extras) background.start();
+  await answerPrograms();
   log.info('server started', {
     host: config.apiHost,
     port: config.apiPort,

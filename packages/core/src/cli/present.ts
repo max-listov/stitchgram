@@ -47,6 +47,7 @@ export function activityLines(
       ...(entry.account && entry.account !== MAIN_ACCOUNT
         ? [`account ${entry.account}`]
         : []),
+      ...(entry.purpose ? [`— ${plain(entry.purpose)}`] : []),
     ]
       .join('  ')
       .trimEnd();

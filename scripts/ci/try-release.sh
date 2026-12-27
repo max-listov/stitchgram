@@ -38,7 +38,8 @@ if [ "$(uname -s)" = Darwin ]; then
     cp "$definition" "$seen" 2>/dev/null || true
     sleep 0.1
   done
-  expect "$service/Contents/MacOS/StitchGramService" "$(cat "$seen")"
+  expect "$service/Contents/MacOS/stitchgram-launcher" "$(cat "$seen")"
+  expect "com.stitchgram.service.programs/stitchgram-service" "$(cat "$seen")"
   expect 'There is no Telegram session yet' "$(cat "$HOME/Library/Logs/stitchgram-service.log")"
   spctl --assess --type execute --verbose "$service"
   # The archive of the app is only in the program for Apple silicon.
@@ -58,7 +59,7 @@ if [ "$(uname -s)" = Linux ]; then
   [ ! -e /usr/local/bin/stitchgram-owner ] || { echo "stitchgram-owner is still there." >&2; exit 1; }
 fi
 expect "$program" "$("$program" uninstall --json)"
-for path in "$program" "$HOME/.local/libexec/StitchGram Service.app" "$HOME/Library/LaunchAgents/com.stitchgram.service.plist"; do
+for path in "$program" "$HOME/.local/share/stitchgram/program" "$HOME/.local/libexec/StitchGram Service.app" "$HOME/Library/LaunchAgents/com.stitchgram.service.plist"; do
   [ ! -e "$path" ] || { echo "$path is still there." >&2; exit 1; }
 done
 echo "StitchGram $version works on $(uname -s) $(uname -m)."

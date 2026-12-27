@@ -11,52 +11,68 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { readLaunchdPlist } from 'stitchkit/service-host';
-import { programPath } from '../host/service';
-import { fakeLaunchd } from '../testing/fake-launchd';
-import { defaultBundlePaths } from './bundle';
-import { LEGACY_DEVKIT_LABEL, type MacInstallation, macServiceManager } from './launchd';
+import { createTestMac, type TestMac } from 'stitchkit/testing/macos';
+import { stateRoot } from '../core/paths';
+import { defaultBundlePaths, PROGRAM_ID, PROGRAM_VARIABLE, SERVE } from './bundle';
+import { type MacInstallation, macServiceManager } from './launchd';
 
 const mac = test.if(process.platform === 'darwin');
 const FREE_PORT = 39_482;
 let home = '';
-let launchd: ReturnType<typeof fakeLaunchd>;
-let build = 'first';
+let system: TestMac;
 let answers = true;
-let signedBy: string | null = null;
 const TEAM = 'TEAM123456';
-/** The processes whose program was replaced after their start. */
-const replaced = new Set<string>();
+const CHILD = 4242;
 beforeEach(() => {
   home = realpathSync(mkdtempSync(join(tmpdir(), 'stitchgram-launchd-')));
-  launchd = fakeLaunchd((target) => {
-    if (/^\d+$/.test(target)) return replaced.has(target) ? null : TEAM;
-    return target.startsWith(home) ? signedBy : null;
-  });
-  [build, answers, signedBy] = ['first', true, TEAM];
-  replaced.clear();
-  writeFileSync(join(home, 'stitchgram'), '#!/bin/sh\n', { mode: 0o755 });
+  system = createTestMac({ team: TEAM });
+  // The launcher runs the program as its child.
+  system.started = ({ program: launcher, args: [command = ''], pid }) => {
+    if (launcher !== launcherPath() || pid === null) return;
+    const signature = { identifier: PROGRAM_ID, team: TEAM, runtime: true };
+    system.processes.set(CHILD, { command, parent: pid, signature });
+  };
+  system.stopped = () => void system.processes.delete(CHILD);
+  answers = true;
+  build();
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
+/** What the installer puts where the program stands. */
+function build(script = '#!/bin/sh\n') {
+  writeFileSync(program(), script, { mode: 0o755 });
+  system.sign(program(), { identifier: PROGRAM_ID });
+}
 const agent = (label = 'com.stitchgram.service') =>
   join(home, 'Library', 'LaunchAgents', `${label}.plist`);
 const launcherPath = () => defaultBundlePaths(home).launcherPath;
 const libexec = () => join(home, '.local', 'libexec', 'StitchGram Service.app');
+const program = () => join(home, 'stitchgram');
+const servicePath = () => defaultBundlePaths(home).servicePath;
 
-/** Puts a program where the app of the service has it. */
-const placed = (executable: string): MacInstallation['app'] => ({
+/** StitchKit reads in the launcher what it starts the program with. */
+const LAUNCHER = `#!/bin/sh\n# stitchkit-launcher-v1:${JSON.stringify({
+  commands: [SERVE],
+  programs: [PROGRAM_ID],
+  variables: [PROGRAM_VARIABLE],
+  directory: 'own',
+})}\0`;
+
+/** Puts the app where the service has it. */
+const parts = (): NonNullable<MacInstallation['parts']> => ({
   team: async () => TEAM,
-  async place(bundlePath) {
-    const path = join(bundlePath, 'Contents', 'MacOS', executable);
+  async app(bundlePath) {
+    const path = join(bundlePath, 'Contents', 'MacOS', 'stitchgram-launcher');
     if (existsSync(path)) return { state: 'current' };
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(path, LAUNCHER, { mode: 0o755 });
     writeFileSync(
       join(bundlePath, 'Contents', 'Info.plist'),
-      `<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.stitchgram.service</string><key>CFBundleExecutable</key><string>${executable}</string></dict></plist>`,
+      `<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.stitchgram.service</string><key>CFBundleExecutable</key><string>stitchgram-launcher</string></dict></plist>`,
     );
+    system.sign(bundlePath, { identifier: 'com.stitchgram.service' });
     return { state: 'installed' };
   },
 });
@@ -64,33 +80,34 @@ const placed = (executable: string): MacInstallation['app'] => ({
 /** The installed program of a Mac in a temporary folder. It was built without the app of the service. */
 const installed = (changes: Partial<MacInstallation> = {}) =>
   macServiceManager({
-    program: () => ({
-      command: [join(home, 'stitchgram'), 'serve'],
-      workingDirectory: home,
-      environment: { STITCHGRAM_BUILD: build },
-    }),
-    checkout: null,
-    app: null,
+    program: program(),
+    parts: null,
+    earlier: [],
     home,
     port: () => FREE_PORT,
     ready: async () => {
       if (!answers) throw new Error('HTTP 503');
+      return 'current';
     },
-    launchd: launchd.adapter,
+    readyTimeoutMs: 300,
+    system,
     ...changes,
   });
-const checkout = (folder: string) =>
-  installed({
-    checkout: folder,
-    program: () => ({
-      command: ['/opt/bun/bin/bun', 'src/server/index.ts'],
-      workingDirectory: home,
-      environment: {},
-    }),
-    app: placed('stitchgram-launcher'),
-  });
 /** The program of a release, which carries the app of the service. */
-const released = () => installed({ app: placed('StitchGramService') });
+const released = () => installed({ parts: parts() });
+/** A checkout brings the program as well, and puts it where a release has it. */
+const checkout = () =>
+  installed({
+    parts: {
+      ...parts(),
+      async program() {
+        build();
+        return { state: 'installed' };
+      },
+    },
+  });
+/** Another program of the same Mac, with the same app around its service. */
+const other = () => installed({ program: join(home, 'other'), parts: parts() });
 /** Which installation the service belongs to. Earlier versions did not write it. */
 const NAMED = /\s*<key>STITCHKIT_SERVICE_INSTALLATION<\/key>\s*<string>[^<]*<\/string>/;
 const refusal = (work: Promise<unknown>) =>
@@ -110,76 +127,98 @@ mac(
     expect(plist).toMatchObject({
       Label: 'com.stitchgram.service',
       ProgramArguments: [join(home, 'stitchgram'), 'serve'],
-      WorkingDirectory: home,
+      WorkingDirectory: stateRoot,
       KeepAlive: true,
       RunAtLoad: true,
       ExitTimeOut: 25,
-      StandardOutPath: join(home, 'Library/Logs/stitchgram-service.log'),
-      EnvironmentVariables: { HOME: home, STITCHGRAM_BUILD: 'first' },
+      StandardOutPath: join(home, '.local/state/stitchgram/service.log'),
+      EnvironmentVariables: { HOME: home, STITCHGRAM_PROGRAM: program() },
     });
     expect(plist).not.toHaveProperty('AssociatedBundleIdentifiers');
     expect(statSync(agent()).mode & 0o777).toBe(0o600);
 
-    launchd.calls.length = 0;
+    system.calls.length = 0;
     expect(await installed().install()).toMatchObject({ action: 'unchanged' });
-    expect(launchd.calls).toEqual([]);
-    build = 'second';
+    expect(system.changes).toEqual([]);
+    build('#!/bin/sh\n# the next version\n');
     expect(await installed().install()).toMatchObject({ action: 'updated' });
-    expect(launchd.calls).toEqual(['bootout', 'bootstrap']);
+    expect(system.changes).toEqual(['bootout', 'bootstrap']);
   },
 );
+
+mac('a checkout installs its build exactly like a release', async () => {
+  rmSync(program());
+  await checkout().install();
+  expect(await readLaunchdPlist({ path: agent() })).toMatchObject({
+    ProgramArguments: [launcherPath(), servicePath(), 'serve'],
+    AssociatedBundleIdentifiers: ['com.stitchgram.service'],
+    WorkingDirectory: '/',
+    EnvironmentVariables: { STITCHGRAM_PROGRAM: program() },
+  });
+  // The list of processes shows the name of the file, so the program stands there under the name of the service.
+  expect([launcherPath(), servicePath()].map((path) => basename(path))).toEqual([
+    'stitchgram-launcher',
+    'stitchgram-service',
+  ]);
+  expect(statSync(servicePath()).ino).toBe(statSync(program()).ino);
+  const written = readFileSync(agent(), 'utf8');
+
+  // The program itself finds its own service, and nothing changes.
+  system.calls.length = 0;
+  expect(await released().install()).toMatchObject({ action: 'unchanged' });
+  expect([system.changes, readFileSync(agent(), 'utf8')]).toEqual([[], written]);
+});
+
+mac('the service of an earlier checkout becomes the installed program', async () => {
+  const marked = (folder: string) =>
+    readFileSync(agent(), 'utf8').replace(
+      /(STITCHKIT_SERVICE_INSTALLATION<\/key>\s*<string>)[^<]*/,
+      `$1${folder}`,
+    );
+  await released().install();
+  const own = readFileSync(agent(), 'utf8');
+  writeFileSync(agent(), marked('/work/one'));
+  await system.load(agent());
+  expect(readFileSync(agent(), 'utf8')).not.toBe(own);
+  expect(await refusal(released().install())).toBe('FOREIGN_OWNER');
+  const same = installed({ parts: parts(), earlier: ['/work/one'] });
+  expect(await same.install()).toMatchObject({ action: 'updated' });
+  expect(readFileSync(agent(), 'utf8')).toBe(own);
+});
+
+mac('another installation does not take the service over', async () => {
+  await released().install();
+  system.calls.length = 0;
+  const before = readFileSync(agent(), 'utf8');
+  for (const stranger of [other(), installed({ program: join(home, 'other') })])
+    for (const work of [
+      stranger.install,
+      stranger.restart,
+      stranger.stop,
+      stranger.status,
+      stranger.uninstall,
+    ])
+      expect(await refusal(work())).toBe('FOREIGN_OWNER');
+  expect(system.changes).toEqual([]);
+  expect(readFileSync(agent(), 'utf8')).toBe(before);
+});
 
 mac(
-  'a checkout runs through its launcher, and another checkout does not take it over',
+  'an update starts the new program, and the program outlives the service',
   async () => {
-    await checkout('/work/one').install();
-    expect(await readLaunchdPlist({ path: agent() })).toMatchObject({
-      ProgramArguments: [launcherPath()],
-      AssociatedBundleIdentifiers: ['com.stitchgram.service'],
-      EnvironmentVariables: { STITCHGRAM_PROGRAM: programPath() },
-    });
-    // The app starts this file itself, so it needs the permission to run.
-    expect(statSync(programPath()).mode & 0o111).toBe(0o111);
-
-    launchd.calls.length = 0;
-    const before = readFileSync(agent(), 'utf8');
-    for (const other of [checkout('/work/two'), installed(), released()])
-      for (const work of [
-        other.install,
-        other.restart,
-        other.stop,
-        other.status,
-        other.uninstall,
-      ])
-        expect(await refusal(work())).toBe('SERVICE_FROM_ANOTHER_INSTALLATION');
-    expect(launchd.calls).toEqual([]);
-    expect(readFileSync(agent(), 'utf8')).toBe(before);
+    expect(await released().install()).toMatchObject({ action: 'installed' });
+    expect(await released().install()).toMatchObject({ action: 'unchanged' });
+    // An update puts another program at the same path.
+    build('#!/bin/sh\n# the next version\n');
+    const { command = '', parent } = system.processes.get(CHILD) ?? {};
+    // macOS finds no file any more for the program that still runs.
+    system.processes.set(CHILD, { command, ...(parent && { parent }) });
+    expect(await released().install()).toMatchObject({ action: 'updated' });
+    await released().uninstall({ removeApp: true });
+    expect([existsSync(libexec()), existsSync(servicePath())]).toEqual([false, false]);
+    expect(existsSync(program())).toBe(true);
   },
 );
-
-mac('a release runs its program through an app outside the list of apps', async () => {
-  expect(await released().install()).toMatchObject({ action: 'installed' });
-  expect(await readLaunchdPlist({ path: agent() })).toMatchObject({
-    ProgramArguments: [
-      join(libexec(), 'Contents', 'MacOS', 'StitchGramService'),
-      join(home, 'stitchgram'),
-      'serve',
-    ],
-    AssociatedBundleIdentifiers: ['com.stitchgram.service'],
-  });
-  expect(await released().install()).toMatchObject({ action: 'unchanged' });
-  // An update puts another program at the same path.
-  replaced.add(launchd.pid());
-  expect(await released().install()).toMatchObject({ action: 'updated' });
-  expect(await refusal(checkout('/work/one').install())).toBe(
-    'SERVICE_FROM_ANOTHER_INSTALLATION',
-  );
-  await released().uninstall({ removeApp: true });
-  expect([existsSync(libexec()), existsSync(join(home, 'stitchgram'))]).toEqual([
-    false,
-    true,
-  ]);
-});
 
 mac('a release takes the service of version 0.7.2 over, or leaves it alone', async () => {
   await installed().install();
@@ -187,11 +226,14 @@ mac('a release takes the service of version 0.7.2 over, or leaves it alone', asy
   writeFileSync(agent(), before);
   expect(await released().status()).toMatchObject({ running: true, movePending: true });
 
-  signedBy = 'STRANGER12';
-  expect(await refusal(released().install())).toBe('SERVICE_FROM_ANOTHER_INSTALLATION');
-  signedBy = TEAM;
+  system.sign(program(), { identifier: PROGRAM_ID, team: 'STRANGER12' });
+  expect(await refusal(released().install())).toBe('FOREIGN_OWNER');
+  system.sign(program(), { identifier: PROGRAM_ID });
   answers = false;
-  expect(await refusal(released().install())).toContain('stitchgram-service.log');
+  await expect(released().install()).rejects.toMatchObject({
+    code: 'NOT_READY',
+    details: { earlierIsBack: true },
+  });
   expect([readFileSync(agent(), 'utf8'), existsSync(libexec())]).toEqual([before, false]);
   expect(await released().status()).toMatchObject({ running: true, movePending: true });
 
@@ -203,33 +245,22 @@ mac('a release takes the service of version 0.7.2 over, or leaves it alone', asy
   expect(existsSync(join(home, 'stitchgram'))).toBe(true);
 });
 
-mac('a checkout takes its service out of the Applications folder', async () => {
-  await checkout('/work/one').install();
+mac('a service moves out of the Applications folder', async () => {
+  await released().install();
   const old = join(home, 'Applications', 'StitchGram Service.app');
   mkdirSync(dirname(old), { recursive: true });
   renameSync(libexec(), old);
-  // launchd reads the definition with the old path, as version 0.7.2 wrote it.
+  // launchd reads the definition with the old path, as an earlier version wrote it.
   const definition = readFileSync(agent(), 'utf8').replace(libexec(), old);
-  await launchd.start(agent(), definition);
-  expect(await checkout('/work/one').status()).toMatchObject({ movePending: true });
-  expect(await checkout('/work/one').restart()).toMatchObject({ movePending: true });
-  expect(await refusal(checkout('/work/two').install())).toBe(
-    'SERVICE_FROM_ANOTHER_INSTALLATION',
-  );
-  expect(await checkout('/work/one').install()).toMatchObject({ action: 'updated' });
+  writeFileSync(agent(), definition);
+  await system.load(agent());
+  expect(await released().status()).toMatchObject({ movePending: true });
+  expect(await refusal(other().install())).toBe('FOREIGN_OWNER');
+  expect(await released().install()).toMatchObject({ action: 'updated' });
   expect(await readLaunchdPlist({ path: agent() })).toMatchObject({
-    ProgramArguments: [launcherPath()],
+    ProgramArguments: [launcherPath(), servicePath(), 'serve'],
   });
   expect([existsSync(old), existsSync(libexec())]).toEqual([false, true]);
-});
-
-mac('the service of version 0.6.0 in this checkout is updated', async () => {
-  await checkout('/work/one').install();
-  const earlier = readFileSync(agent(), 'utf8');
-  expect(earlier).toMatch(NAMED);
-  writeFileSync(agent(), earlier.replace(NAMED, ''));
-  expect(await checkout('/work/one').install()).toMatchObject({ action: 'updated' });
-  expect(readFileSync(agent(), 'utf8')).toBe(earlier);
 });
 
 mac('a stop keeps the service, and an uninstall removes only the service', async () => {
@@ -250,11 +281,55 @@ mac('a stop keeps the service, and an uninstall removes only the service', async
   ]);
 });
 
+mac(
+  'an update of a stopped service starts nothing, and the next start runs it',
+  async () => {
+    await installed().install();
+    await installed().stop();
+    build('#!/bin/sh\n# the next version\n');
+    answers = false;
+    const updated = await installed().install({ keepStopped: true });
+    expect(updated).toMatchObject({ running: false });
+    expect(await installed().status()).toMatchObject({ installed: true, running: false });
+    answers = true;
+    expect(await installed().restart()).toMatchObject({ running: true });
+  },
+);
+
 mac('a service that does not become ready names its log', async () => {
   answers = false;
-  expect(await refusal(installed().install())).toContain(
-    join(home, 'Library/Logs/stitchgram-service.log'),
+  await expect(installed().install()).rejects.toThrow(
+    join(home, '.local/state/stitchgram/service.log'),
   );
+});
+
+mac('a build that does not start gives its place back to the previous one', async () => {
+  const checkoutWith = (script: string) =>
+    installed({
+      parts: {
+        ...parts(),
+        async program(path) {
+          rmSync(path, { force: true });
+          build(script);
+          return { state: 'installed' };
+        },
+      },
+      ready: async () => {
+        if (readFileSync(program(), 'utf8').includes('exit 1'))
+          throw new Error('HTTP 503');
+        return 'current';
+      },
+    });
+  await checkoutWith('#!/bin/sh\n').install();
+  const definition = readFileSync(agent(), 'utf8');
+  await expect(checkoutWith('#!/bin/sh\nexit 1\n').install()).rejects.toMatchObject({
+    code: 'NOT_READY',
+    details: { earlierIsBack: true },
+  });
+  expect(readFileSync(program(), 'utf8')).toBe('#!/bin/sh\n');
+  expect(readFileSync(servicePath(), 'utf8')).toBe('#!/bin/sh\n');
+  expect(readFileSync(agent(), 'utf8')).toBe(definition);
+  expect(await released().status()).toMatchObject({ running: true });
 });
 
 mac('a second owner of the session stops the installation', async () => {
@@ -265,19 +340,18 @@ mac('a second owner of the session stops the installation', async () => {
   });
   try {
     const busy = installed({ port: () => server.port ?? 0 });
-    expect(await refusal(busy.install())).toContain(`in use by PID ${process.pid}`);
+    expect(await refusal(busy.install())).toBe('PORT_IN_USE');
   } finally {
     await server.stop(true);
   }
-  await installed().install();
-  await installed().uninstall();
-  writeFileSync(agent(LEGACY_DEVKIT_LABEL), '');
-  expect(await refusal(installed().install())).toContain(LEGACY_DEVKIT_LABEL);
   expect(existsSync(agent())).toBe(false);
 });
 
 mac('another home folder never reaches the real launchd', async () => {
-  const real = installed({ launchd: undefined });
-  for (const work of [real.install, real.restart, real.stop, real.status])
+  const real = installed({ system: undefined });
+  for (const work of [real.install, real.restart])
     expect(await refusal(work())).toBe('FOREIGN_HOME');
+  // There is no service of this home folder, so there is nothing to stop either.
+  expect(await real.status()).toMatchObject({ installed: false, running: false });
+  expect(await real.stop()).toMatchObject({ installed: false });
 });

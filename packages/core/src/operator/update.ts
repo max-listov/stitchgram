@@ -1,8 +1,12 @@
 import { product } from '@stitchgram/shared/product';
 import { AppError } from 'stitchkit/contract';
-import { runNativeCommand } from 'stitchkit/process';
-import { z } from 'zod';
-import installer from '../../../../scripts/install.sh' with { type: 'text' };
+import { runTextCommand } from 'stitchkit/process';
+import {
+  PRODUCT_RELEASE_FILES,
+  ProductInstallReportSchema,
+  ProductReleaseManifestSchema,
+} from 'stitchkit/products';
+import { embeddedFile } from '../core/embedded';
 import { environment } from '../env';
 
 export interface UpdateResult {
@@ -34,19 +38,16 @@ export async function update(
 const releaseAddress = () =>
   environment.STITCHGRAM_RELEASE ??
   `https://github.com/${product.repository}/releases/latest/download`;
-const manifest = z.object({
-  schema: z.literal('stitch-release/1'),
-  tool: z.literal(product.id),
-  version: z.string().regex(/^\d+\.\d+\.\d+$/),
-});
 
 export async function latestVersion(address = releaseAddress()): Promise<string> {
   try {
-    const response = await fetch(`${address}/manifest.json`, {
+    const response = await fetch(`${address}/${PRODUCT_RELEASE_FILES.manifest}`, {
       signal: AbortSignal.timeout(20_000),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return manifest.parse(await response.json()).version;
+    const { tool, version } = ProductReleaseManifestSchema.parse(await response.json());
+    if (tool !== product.id) throw new Error(`This is a release of ${tool}`);
+    return version;
   } catch (error) {
     throw new AppError('RELEASE_NOT_AVAILABLE', {
       message: 'The newest release cannot be read.',
@@ -58,33 +59,33 @@ export async function latestVersion(address = releaseAddress()): Promise<string>
   }
 }
 
-const report = z.object({ toVersion: z.string() });
+/** The program of a release carries its installer. */
+async function ownInstaller(): Promise<string> {
+  const script = embeddedFile(PRODUCT_RELEASE_FILES.installer);
+  if (!script) throw new Error('This program was built without its installer');
+  return script.text();
+}
+
+const lastLine = (text: string) => text.trim().split('\n').at(-1)?.trim() ?? '';
 
 /**
- * Runs the installer that this program carries. It checks the signature with its own key, replaces the program,
- * restarts the service and updates the app. Its output ends here, so the app can quit in the middle.
+ * Runs the installer that this program carries. It checks the signature with its own key, replaces the program and
+ * lets the new one `settle` the service and the app. Its output ends here, so the app can quit in the middle.
  */
-export async function installLatest(script = installer): Promise<string> {
-  const { exitCode, stdout, stderr } = await runNativeCommand({
+export async function installLatest(script?: string): Promise<string> {
+  const { exitCode, stdout, stderr } = await runTextCommand({
     executable: '/bin/sh',
     args: ['-s', '--', '--json'],
-    stdin: new TextEncoder().encode(script),
+    stdin: script ?? (await ownInstaller()),
     envPolicy: 'ambient',
     ownerLoss: 'terminate',
     timeoutMs: 15 * 60_000,
-    capture: true,
-    maxOutputBytes: 1024 * 1024,
+    exitCodes: 'any',
   });
-  const lines = (bytes: Uint8Array) =>
-    new TextDecoder()
-      .decode(bytes)
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean);
   if (exitCode !== 0)
     throw new AppError('UPDATE_FAILED', {
-      message: lines(stderr).at(-1) ?? `The installer ended with the code ${exitCode}.`,
+      message: lastLine(stderr) || `The installer ended with the code ${exitCode}.`,
       status: 409,
     });
-  return report.parse(JSON.parse(lines(stdout).at(-1) ?? '')).toVersion;
+  return ProductInstallReportSchema.parse(JSON.parse(lastLine(stdout))).toVersion;
 }

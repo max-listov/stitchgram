@@ -3,13 +3,13 @@
  * whose signature they carry and which command answers for it. Data only, so a screen can import it.
  * The shape is `ProductDescriptionSchema` of `stitchkit/products`.
  *
- * A release is signed with every key named here, and `scripts/install.sh` carries the last one.
+ * A release is signed with every key named here, and its installer carries the last one.
  */
 export const product = {
   id: 'stitchgram',
   label: 'StitchGram',
   repository: 'max-listov/stitchgram',
-  command: '~/.local/bin/stitchgram',
+  command: 'stitchgram',
   /** Ed25519 public keys as SPKI PEM. Two only while the key changes: the previous one, then the new one. */
   publicKeys: {
     'stitchgram-2026-12-23': `-----BEGIN PUBLIC KEY-----

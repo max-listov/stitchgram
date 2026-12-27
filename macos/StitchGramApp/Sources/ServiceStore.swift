@@ -8,7 +8,7 @@ final class ServiceStore {
   private(set) var profile: Profile?
   private(set) var overview: Overview?
   private(set) var recent: [Entry] = []
-  private(set) var cleared: Cleared?
+  private(set) var cleared: StitchCleared?
   /// A problem that arrived after the last Clear. It stays when newer calls push its record out of the feed.
   private(set) var hasNewProblem = false
   private(set) var problem: ServiceProblem?
@@ -25,15 +25,16 @@ final class ServiceStore {
   /// The system window that asks for the owner is open. There is one at a time.
   private(set) var asksOwner = false
 
-  /// The owner stopped the service here, so its silence is not a problem.
-  @ObservationIgnored var stoppedByOwner = false
+  @ObservationIgnored private var managed: (program: StitchProgram, service: StitchService)?
   @ObservationIgnored let notifier = Notifier()
   @ObservationIgnored let photos = Photos()
   @ObservationIgnored var onChange: (() -> Void)?
+  @ObservationIgnored var onProfile: (() -> Void)?
   @ObservationIgnored var openSignIn: ((SignIn.Purpose) -> Void)?
-  @ObservationIgnored private var chosen = mainAccount
-  @ObservationIgnored private var feed: Task<Void, Never>?
-  @ObservationIgnored private var wake: (any NSObjectProtocol)?
+  @ObservationIgnored private(set) var chosen = mainAccount
+  @ObservationIgnored private(set) lazy var feed = StitchFeed(lost: { [weak self] in self?.lose(ServiceProblem($0)) }) { [weak self] in
+    try await self?.follow()
+  }
   @ObservationIgnored let session: URLSession = {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.waitsForConnectivity = false
@@ -43,6 +44,7 @@ final class ServiceStore {
   }()
   static let mainAccount = "main"
   private static let choice = "profile"
+  private static func cleared(_ profile: Profile) -> String { "panel.cleared.\(profile.name)" }
   @ObservationIgnored private let settings: UserDefaults
   @ObservationIgnored private let ownerPasses: (String) async throws -> Bool
 
@@ -50,13 +52,25 @@ final class ServiceStore {
   var hasSeveralAccounts: Bool { (overview?.accounts.count ?? 0) > 1 }
   /// This Mac has the command line tool and no service yet.
   var needsSetup: Bool {
-    guard Tool.place != nil, !LocalService.isInstalled else { return false }
+    guard Tool.program != nil, !LocalService.isInstalled else { return false }
     return problem == .noProfile || (problem == .unreachable && profile?.isLocal == true)
   }
   /// The accounts, the key and the port of the service on this Mac can change from here.
-  var managesAccounts: Bool { managesLocalService && Tool.place != nil }
+  var managesAccounts: Bool { managesLocalService && Tool.program != nil }
   var managesLocalService: Bool {
     LocalService.isInstalled && LocalService.owns(profile: profile, serviceHost: overview?.host)
+  }
+  /// The service that launchd runs here. An update or an uninstall can change its program.
+  var localService: StitchService? {
+    guard let program = Tool.program else { return nil }
+    if managed?.program != program {
+      managed = (program, StitchService(label: LocalService.label, program: program, arguments: LocalService.arguments))
+    }
+    return managed?.service
+  }
+  /// The owner stopped the service here, removed it or is changing it, so its silence is not a problem.
+  var isSilenceExpected: Bool {
+    managed.map { $0.service.isSilenceExpected || $0.service.condition == .notInstalled } ?? false
   }
   /// On a Mac the service accepts a decision only from the installed app. Elsewhere the owner key is enough.
   var decides: Bool { managesPeople || overview.map { $0.platform != "darwin" } == true }
@@ -75,12 +89,12 @@ final class ServiceStore {
     }
   }
 
-  func start() {
-    // A socket that was open before sleep can look healthy and deliver nothing.
-    wake = NSWorkspace.shared.notificationCenter.addObserver(
-      forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-    ) { [weak self] _ in MainActor.assumeIsolated { self?.connect() } }
-    connect()
+  /// Nothing is followed or announced any more. A change that was sent still gets its answer.
+  func stop() {
+    onChange = nil
+    onProfile = nil
+    feed.stop()
+    notifier.notifications.stop()
   }
 
   func select(_ name: String) {
@@ -91,36 +105,23 @@ final class ServiceStore {
     (chosen, account) = (Self.mainAccount, Self.mainAccount)
     requests = []
     photos.clear()
-    connect()
+    feed.start()
   }
 
-  func connect() {
-    feed?.cancel()
-    feed = Task { [weak self] in
-      var pause = 1.0
-      while !Task.isCancelled {
-        guard let self else { return }
-        // The service can write its first profile, or a new key, while the app is open.
-        let profile = self.reloadProfile()
-        do {
-          guard let profile else { throw ServiceProblem.noProfile }
-          let client = StitchClient(transport: profile.transport(self.session))
-          // The client opens a broken feed again on its own, and it knows only the address and the key that it began with.
-          following: for try await live in client.live.followWatch(apply: { $0 = $1 }) {
-            switch live {
-            case .current(let snapshot): self.receive(snapshot.overview, History.merge(snapshot.entries, into: snapshot.changes))
-            case .stale:
-              self.lose(.unreachable)
-              if self.reloadProfile() != profile { break following }
-            }
-          }
-        } catch {
-          guard !Task.isCancelled else { return }
-          if self.connected { pause = 1 }
-          self.lose(ServiceProblem(error))
-        }
-        try? await Task.sleep(for: .seconds(pause))
-        pause = min(pause * 2, 10)
+  /// One line. It begins with the saved profile, because the service can write its first one, or a new key, while the app
+  /// is open.
+  private func follow() async throws {
+    guard let profile = reloadProfile() else { throw ServiceProblem.noProfile }
+    let client = StitchClient(transport: profile.transport(session))
+    // The client opens a broken line again on its own, and it knows only the address and the key that it began with.
+    for try await live in client.live.followWatch(apply: { $0 = $1 }) {
+      guard !Task.isCancelled else { return }
+      switch live {
+      case .current(let snapshot): receive(snapshot.overview, StitchRecords.merge(snapshot.entries, into: snapshot.changes))
+      case .stale:
+        lose(.unreachable)
+        // Another service answers at once. The pause of the feed is for one that does not.
+        if reloadProfile() != profile { return feed.start() }
       }
     }
   }
@@ -132,10 +133,11 @@ final class ServiceStore {
     let next = found.first { $0.name == wanted } ?? found.first
     if next != profile {
       if next?.name != profile?.name {
-        cleared = next.flatMap { Cleared.load($0.name, from: settings) }
+        cleared = next.flatMap { StitchCleared(from: settings, key: Self.cleared($0)) }
         hasNewProblem = false
       }
       profile = next
+      onProfile?()
     }
     return next
   }
@@ -145,8 +147,9 @@ final class ServiceStore {
     recent = entries
     if news.contains(where: \.isProblem) || (cleared == nil && overview.day.problems > 0) { hasNewProblem = true }
     problem = nil
+    // Somebody has started it again in another way.
+    if !connected, isSilenceExpected { Task { await managed?.service.refresh() } }
     connected = true
-    stoppedByOwner = false
     onChange?()
     // Every new request and every decision brings a new record, so this also sees a replaced one.
     // The journal does not record this read. A recorded one would bring the next snapshot, and so on.
@@ -155,8 +158,8 @@ final class ServiceStore {
 
   /// Empties the list in the panel. Nothing is deleted from the journal.
   func clearNews() {
-    guard let profile, let next = Cleared(recent) else { return }
-    next.save(profile.name, to: settings)
+    guard let profile, let next = StitchCleared(recent) else { return }
+    next.save(to: settings, key: Self.cleared(profile))
     cleared = next
     hasNewProblem = false
   }
@@ -210,10 +213,14 @@ final class ServiceStore {
 
   /// Throws `CancellationError` when the owner cancels, so nothing changes and no error is shown.
   func requireOwner(to reason: String) async throws {
+    guard try await ownerAgrees(to: reason) else { throw CancellationError() }
+  }
+  /// One question at a time: a second one ends with an error and opens nothing.
+  func ownerAgrees(to reason: String) async throws -> Bool {
     guard !asksOwner else { throw CancellationError() }
     asksOwner = true
     defer { asksOwner = false }
-    guard try await ownerPasses(reason) else { throw CancellationError() }
+    return try await ownerPasses(reason)
   }
 
   func peers(_ search: String, kinds: [API.ActivityPeersInputKind]? = nil, lookUp: Bool = false, of account: String) async throws -> [Peer] {
@@ -250,7 +257,7 @@ final class ServiceStore {
   }
   /// The service sends an allowed write itself, so its result comes with the answer.
   func decide(_ request: Approval, allow: Bool) async throws {
-    if allow { try await requireOwner(to: "allow “\(request.title)” in \(request.chat.title)") }
+    if allow { try await requireOwner(to: request.question) }
     let decided = try await changeAccess(Self.explained) { try await self.client().keys.decide(input: .init(id: request.id, allow: allow)) }
     guard allow, decided.state != .succeeded else { return }
     let sent = decided.state == .unknown ? "Telegram did not confirm it. Check the chat." : "It was not sent."

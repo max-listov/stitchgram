@@ -1,18 +1,29 @@
-import { rmSync, writeSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { existsSync, rmSync, writeSync } from 'node:fs';
 import { accountName, MAIN_ACCOUNT } from '@stitchgram/shared';
 import { defineCliCommand } from 'stitchkit/cli';
 import { AppError } from 'stitchkit/contract';
-import { runNativeCommand } from 'stitchkit/process';
+import { runTextCommand } from 'stitchkit/process';
+import { explainHostRefusal } from 'stitchkit/service-host';
 import { z } from 'zod';
 import { loadOnDemand } from '../core/load-on-demand';
-import { commandPrefix, standalone, stateRoot } from '../core/paths';
+import {
+  commandPrefix,
+  foldersOf,
+  installedProgram,
+  installerFolder,
+  standalone,
+  stateRoot,
+} from '../core/paths';
 import { accountSessions } from '../core/session';
 import { stitchGramVersion } from '../core/version';
 import { environment } from '../env';
 import { findServiceManager, serviceManager } from '../host/manager';
-import { connectedUsers, waitForHttpReady } from '../host/service';
+import {
+  answeringService,
+  becomesReady,
+  connectedUsers,
+  servicePort,
+} from '../host/service';
 import { separateUser } from '../linux/separate-user';
 import {
   appStatus,
@@ -24,17 +35,27 @@ import {
 import { serviceLogPath } from '../macos/service-log';
 import { appConversation, type Conversation, cancelled } from '../operator/conversation';
 import { untilEnded } from '../operator/converse';
+import { migrateRuntimeFolders } from '../operator/migrate-folders';
 import { changePort } from '../operator/port';
+import { notListed, settle } from '../operator/settle';
 import { type Installation, login, setup } from '../operator/setup';
 import { rotateKey, signOut } from '../operator/sign-out';
 import { line, terminalConversation, title } from '../operator/terminal';
 import { uninstall } from '../operator/uninstall';
 import { installLatest, latestVersion, update } from '../operator/update';
+import { listThisProgram, unlistFromStitchMux } from '../programs/stitchmux';
 
 const sessions = accountSessions(stateRoot);
 
 /** The Telegram client loads only for a sign-in. Every other command stays a remote client. */
 function installation(person: Conversation, signal: AbortSignal): Installation {
+  // The keychain gives an item only to the program that made it, and the service is the installed program.
+  if (!standalone && process.platform === 'darwin')
+    throw new AppError('CHECKOUT', {
+      message: 'On a Mac only the installed program manages the account.',
+      status: 400,
+      hint: 'Run `bun run setup` once. Then use `stitchgram` instead of `bun run cli`.',
+    });
   return {
     root: stateRoot,
     sessions,
@@ -44,11 +65,7 @@ function installation(person: Conversation, signal: AbortSignal): Installation {
     signIn: async (options) =>
       // load-on-demand: the Telegram client costs about 200 ms, and only a sign-in uses it here.
       (await loadOnDemand(() => import('../operator/sign-in'))).signIn(options),
-    ready: (port, timeoutMs) =>
-      waitForHttpReady(port, AbortSignal.timeout(timeoutMs)).then(
-        () => true,
-        () => false,
-      ),
+    ready: becomesReady,
     users: connectedUsers,
   };
 }
@@ -88,21 +105,17 @@ const conversation = (choice: Screen, end: () => void, signal: AbortSignal) =>
     ? appConversation(process.stdin, toTheApp, end)
     : terminalConversation(commandPrefix, signal);
 
-const installedProgram = join(homedir(), '.local', 'bin', 'stitchgram');
-
 /** Whether this Mac has a person at its screen. A shell over SSH does not. */
 async function hasDesktop(): Promise<boolean> {
   if (environment.SSH_CONNECTION) return false;
-  const { stdout } = await runNativeCommand({
+  const { stdout } = await runTextCommand({
     executable: '/bin/launchctl',
     args: ['managername'],
     envPolicy: 'ambient',
     ownerLoss: 'terminate',
     timeoutMs: 5_000,
-    capture: true,
-    maxOutputBytes: 1024,
   });
-  return new TextDecoder().decode(stdout).trim() === 'Aqua';
+  return stdout.trim() === 'Aqua';
 }
 
 /** Installs the app that this program carries. The new app opens its own sign-in window. */
@@ -137,24 +150,13 @@ const converse = (choice: Screen, work: (here: Installation) => Promise<void>) =
     (person, signal) => work(installation(person, signal)),
   );
 
-/** The person at this computer sees why launchd or systemd refused. The CLI hides the text of an unknown error. */
-async function explained<T>(work: () => Promise<T>): Promise<T> {
-  try {
-    return await work();
-  } catch (error) {
-    if (AppError.is(error) || !(error instanceof Error)) throw error;
-    throw new AppError('SERVICE_FAILED', {
-      message: error.message,
-      status: 409,
-      cause: error,
-    });
-  }
-}
-
 const state = z.looseObject({
   installed: z.boolean(),
   running: z.boolean(),
   startsAtBoot: z.boolean(),
+  unfinished: z
+    .boolean()
+    .describe('An installation of the service was cut off. `service start` finishes it.'),
 });
 
 /** These commands own the account on this computer. They never go through a profile. */
@@ -222,7 +224,8 @@ export const serviceCommands = [
           'Accounts that are still signed in, also without a running service. Sign each one out with --name.',
         ),
     }),
-    handler: ({ input }) => explained(() => signOut(silent(), [input.name], endSession)),
+    handler: ({ input }) =>
+      explainHostRefusal(() => signOut(silent(), [input.name], endSession)),
   }),
   defineCliCommand({
     name: 'rotate_key',
@@ -236,7 +239,7 @@ export const serviceCommands = [
         .describe('Profiles here that still have the previous key.'),
     }),
     handler: () =>
-      explained(async () => ({
+      explainHostRefusal(async () => ({
         profile: 'local' as const,
         ...(await rotateKey(silent())),
       })),
@@ -255,7 +258,7 @@ export const serviceCommands = [
           'Profiles here that still have the previous port. Programs outside need the new address too.',
         ),
     }),
-    handler: ({ input }) => explained(() => changePort(silent(), input.port)),
+    handler: ({ input }) => explainHostRefusal(() => changePort(silent(), input.port)),
   }),
   defineCliCommand({
     name: 'update',
@@ -275,11 +278,10 @@ export const serviceCommands = [
     handler({ input }) {
       if (!standalone)
         throw new AppError('CHECKOUT', {
-          message:
-            'This is a checkout. Update it with Git, then run: bun install && bun run service:restart',
+          message: `This is a checkout. Update it with Git, then run: bun install && bun run service:${process.platform === 'darwin' ? 'install' : 'restart'}`,
           status: 400,
         });
-      return explained(() =>
+      return explainHostRefusal(() =>
         update(
           { version: stitchGramVersion, latest: latestVersion, install: installLatest },
           input.check,
@@ -288,8 +290,46 @@ export const serviceCommands = [
     },
   }),
   defineCliCommand({
+    name: 'settle',
+    description:
+      'For the installer: bring the service and the app of this computer to the version of this program.',
+    input: z.strictObject({}),
+    output: z.object({ ok: z.boolean(), said: z.array(z.string()) }),
+    exitCode: ({ ok }) => (ok ? 0 : 1),
+    async handler() {
+      await migrateRuntimeFolders({ cleanLegacyRun: false }).catch((error: unknown) => {
+        // Legacy log migration is best-effort and must not block settling an updated installation.
+        process.stderr.write(
+          `runtime log migration skipped: ${error instanceof Error ? error.message : String(error)}\n`,
+        );
+      });
+      const result = await settle({
+        manager: findServiceManager(),
+        answers: async () => (await answeringService(servicePort())).running,
+        app: hasBundledApp()
+          ? {
+              status: () => appStatus(),
+              install: (open) => installApp(bundledApp(), { open }),
+            }
+          : null,
+        list: listThisProgram,
+        command: commandPrefix,
+      }).catch((error: unknown) => ({
+        ok: false,
+        said: [
+          error instanceof Error ? error.message.replace(/\s+/g, ' ') : String(error),
+        ],
+      }));
+      // The installer shows the last line to a person, so this is text and never JSON.
+      for (const text of result.said) process.stderr.write(`${text}\n`);
+      return result;
+    },
+  }),
+  defineCliCommand({
     name: 'serve',
     description: 'Run the service in this terminal instead of the background.',
+    // An agent can keep it running for hours, so it is no step in a conversation.
+    serves: true,
     input: z.strictObject({}),
     async handler() {
       // load-on-demand: this module starts the service when it loads, so no other command may load it.
@@ -313,7 +353,7 @@ export const serviceCommands = [
     output: state,
     handler({ input }) {
       const manager = serviceManager();
-      return explained(async () => {
+      return explainHostRefusal(async () => {
         if (input.action === 'start') await manager.install();
         else if (input.action !== 'status') await manager[input.action]();
         return manager.status();
@@ -350,7 +390,7 @@ export const serviceCommands = [
           status: 400,
           hint: 'Run: sudo "$(command -v stitchgram)" separate_user --confirm',
         });
-      return explained(() =>
+      return explainHostRefusal(() =>
         separateUser({ executable: process.execPath, moveFrom: input.moveFrom }),
       );
     },
@@ -383,7 +423,7 @@ export const serviceCommands = [
             'This is a checkout. Remove its service with: bun run service:uninstall',
           status: 400,
         });
-      return explained(() =>
+      return explainHostRefusal(() =>
         uninstall(silent(), {
           endSession: input.signOut ? endSession : undefined,
           parts: [
@@ -398,13 +438,27 @@ export const serviceCommands = [
                 (await appStatus()).installed &&
                 uninstallApp(),
             },
+            {
+              name: installerFolder,
+              remove: () =>
+                existsSync(installerFolder) &&
+                rmSync(installerFolder, { recursive: true }),
+            },
             { name: process.execPath, remove: () => rmSync(process.execPath) },
+            {
+              name: 'entry in StitchMux',
+              // Another copy of the program leaves the entry of the installed one.
+              remove() {
+                if (existsSync(installedProgram)) return false;
+                const unlisted = unlistFromStitchMux(installedProgram);
+                // The removal goes on. A script reads stdout, so the reason is not there.
+                if (unlisted.status === 'failed')
+                  process.stderr.write(`${notListed(unlisted.reason)}\n`);
+                return unlisted.status === 'removed';
+              },
+            },
           ],
-          keeps: [
-            stateRoot,
-            join(homedir(), '.local', 'share', 'stitchgram'),
-            serviceLogPath(),
-          ],
+          keeps: [stateRoot, foldersOf().data, serviceLogPath()],
         }),
       );
     },

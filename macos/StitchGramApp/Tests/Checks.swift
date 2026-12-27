@@ -4,14 +4,7 @@ import SwiftUI
 
 /// Checks without a test framework, so a build needs only the Swift compiler.
 @main
-enum Checks {
-  nonisolated(unsafe) static var failures = 0
-  static func expect(_ condition: Bool, _ message: String, line: Int = #line) {
-    guard !condition else { return }
-    failures += 1
-    print("FAIL line \(line): \(message)")
-  }
-
+enum Checks: StitchChecks {
   static func entry(_ id: Int, _ over: [String: Any] = [:]) throws -> Entry {
     var value: [String: Any] = [
       "account": "main", "id": id, "at": 1_700_000_000_000 + id, "durationMs": 5, "service": "account", "operation": "iterMessages",
@@ -24,43 +17,29 @@ enum Checks {
     return try JSONDecoder().decode(Entry.self, from: JSONSerialization.data(withJSONObject: value))
   }
 
-  /// Stands for the person at the Mac. No check opens the system window.
-  @MainActor final class Owner {
-    var present = true
-    private(set) var asked: [String] = []
-    /// Runs while the window would be open.
-    var meanwhile: (() async -> Void)?
-    func pass(_ reason: String) async -> Bool {
-      asked.append(reason)
-      let work = meanwhile
-      meanwhile = nil
-      await work?()
-      return present
-    }
-  }
-
-  @MainActor static func main() async throws {
-    // A run that is stopped from outside still shows what it has found.
-    setvbuf(stdout, nil, _IOLBF, 0)
-    try text()
-    try lists()
-    try clearing()
-    try profiles()
-    problems()
-    try notices()
-    try requests()
-    try access()
-    try freedom()
-    links()
-    panel()
-    try login()
-    agents()
-    await photos()
-    try await tool()
-    try await service()
-    await signIn()
-    print(failures == 0 ? "All app checks passed" : "\(failures) app checks failed")
-    exit(failures == 0 ? 0 : 1)
+  @MainActor static func main() async {
+    // The person at this Mac works meanwhile: no window is seen and the keyboard stays where it is.
+    StitchApp.viewer = .nobody
+    group("text", text)
+    group("lists", lists)
+    group("clearing", clearing)
+    group("profiles", profiles)
+    group("problems", problems)
+    group("notices", notices)
+    group("requests", requests)
+    group("access", access)
+    group("freedom", freedom)
+    group("links", links)
+    group("panel", panel)
+    group("login", login)
+    group("agents", agents)
+    await group("photos", waiting: photos)
+    group("tool", tool)
+    await group("service", waiting: service)
+    await group("owner", waiting: asksFromOutside)
+    await group("handover", waiting: handover)
+    await group("sign-in", waiting: signIn)
+    finish()
   }
 
   static func text() throws {
@@ -124,12 +103,12 @@ enum Checks {
 
   @MainActor static func agents() {
     for (name, mark) in ["Claude Code": "claude", "claude-ai": "claude", "Codex": "codex", "codex-mcp-client": "codex",
-                         "Gemini CLI": "gemini", "OpenCode": "opencode", "Cursor": "cursor", "Antigravity": "antigravity"] {
-      expect(AgentIcon.mark(name) == mark, "\(name) has its mark")
+                         "Gemini CLI": "gemini", "OpenCode": "opencode", "Cursor": "cursor", "Antigravity": "antigravity", "agy": "antigravity"] {
+      expect(StitchMarks.agents.word(for: name) == mark, "\(name) has its mark")
     }
-    expect(AgentIcon.mark("my-claude-wrapper") == nil && AgentIcon.mark("") == nil, "an unknown agent has no mark")
-    for name in AgentMarks.all.keys {
-      expect(AgentIcon.image(name, size: 24).map(filled) ?? 0 > 0.15, "the \(name) mark is drawn in full")
+    expect(StitchMarks.agents.word(for: "my-claude-wrapper") == nil && StitchMarks.agents.word(for: "") == nil, "an unknown agent has no mark")
+    for name in StitchMarks.agents.words {
+      expect(StitchMarks.agents.image(name, size: 24).map(filled) ?? 0 > 0.15, "the \(name) mark is drawn in full")
     }
   }
 
@@ -138,7 +117,7 @@ enum Checks {
     let groups = EntryGroup.collapse([try entry(6), try entry(5), try entry(4, write), try entry(3, write), try entry(2), try entry(1, ["caller": "other"])])
     expect(groups.map(\.count) == [2, 1, 1, 1, 1], "only equal reads are joined")
     let running = try entry(3, ["outcome": "running"])
-    let merged = History.merge([try entry(4), try entry(3)], into: [running, try entry(2)])
+    let merged = StitchRecords.merge([try entry(4), try entry(3)], into: [running, try entry(2)])
     expect(merged.map(\.id) == [4, 3, 2], "a merge keeps order and has no duplicates")
     expect(merged[1].outcome == .succeeded, "the newer copy wins")
   }
@@ -146,17 +125,19 @@ enum Checks {
   static func clearing() throws {
     let refused: [String: Any] = ["outcome": "refused"]
     let running = try entry(3, ["outcome": "running"])
-    guard let cleared = Cleared([running, try entry(2, refused), try entry(1)]) else { return expect(false, "a list can be cleared") }
+    guard let cleared = StitchCleared([running, try entry(2, refused), try entry(1)]) else { return expect(false, "a list can be cleared") }
     expect(try cleared.hides(entry(2, refused)) && cleared.hides(entry(1)), "seen records leave the panel")
     expect(try !cleared.hides(running) && !cleared.hides(entry(3, refused)), "a call that ran during Clear still shows its result")
     expect(try !cleared.hides(entry(4)), "a newer record appears")
     expect(try !cleared.hides(entry(1, ["at": 1_800_000_000_000])), "a new journal starts its numbers again and is not hidden")
-    expect(Cleared([]) == nil, "an empty list has nothing to clear")
+    expect(StitchCleared([Entry]()) == nil, "an empty list has nothing to clear")
     let name = "StitchGram-Checks"
     guard let defaults = UserDefaults(suiteName: name) else { return expect(false, "settings open") }
     defer { defaults.removePersistentDomain(forName: name) }
-    cleared.save("local", to: defaults)
-    expect(Cleared.load("local", from: defaults) == cleared && Cleared.load("other", from: defaults) == nil, "each connection has its own Clear")
+    // What the versions before StitchCleared wrote.
+    defaults.set(Data(#"{"at":1700000000003,"running":[3],"through":3}"#.utf8), forKey: "panel.cleared.local")
+    expect(StitchCleared(from: defaults, key: "panel.cleared.local") == cleared, "a Clear of an earlier version is still read")
+    expect(StitchCleared(from: defaults, key: "panel.cleared.other") == nil, "each connection has its own Clear")
   }
 
   static func profiles() throws {
@@ -194,7 +175,7 @@ enum Checks {
     let calls = [try entry(4), try entry(3, ["outcome": "running"]), try entry(2, ["operation": "sendMessage", "kind": "effect"]), try entry(1, refused)]
     expect(watch.take(calls, now: start).isEmpty, "ordinary calls and known problems stay silent")
     let first = watch.take([try entry(5, refused)] + calls, now: start)
-    expect(first.count == 1 && first[0].entry == 5 && first[0].title == "desk:runner was refused", "a refusal is shown once")
+    expect(first.count == 1 && first[0].place["entry"] == "5" && first[0].title == "desk:runner was refused", "a refusal is shown once")
     expect(watch.take([try entry(5, refused)] + calls, now: start).isEmpty, "the same record is not shown again")
     expect(watch.take([try entry(7, refused), try entry(6, refused)], now: start + 30).isEmpty, "a repeated refusal waits")
     let later = watch.take([try entry(8, refused)], now: start + 61)
@@ -217,7 +198,7 @@ enum Checks {
     }
     var watch = RequestWatch()
     let first = watch.take([try request("a")])
-    expect(first.new.map(\.title) == ["Support asks to write"] && first.new[0].body == "Send message · Nina" && first.new[0].section == .access, "a new write asks the owner")
+    expect(first.new.map(\.title) == ["Support asks to write"] && first.new[0].body == "Send message · Nina" && first.new[0].place == ["section": "access"], "a new write asks the owner")
     expect(watch.take([try request("a")]).new.isEmpty, "the same write asks once")
     let second = watch.take([try request("a"), try request("b"), try request("c", key: "m")])
     expect(second.new.count == 2 && second.new[0].id == first.new[0].id && second.new[0].body.hasPrefix("2 writes"), "one key has one notice")
@@ -298,14 +279,38 @@ enum Checks {
     expect(link("-777") == nil && link("two words") == nil && link("x&y=1") == nil && !TelegramLink.opens("-5") && TelegramLink.opens("me"), "other targets have no link")
   }
 
+  /// A service asks on its socket as soon as the app listens, and each question names the answer to the one before.
+  @MainActor static func asksFromOutside() async throws {
+    let name = "StitchGram-Checks-Owner"
+    guard let settings = UserDefaults(suiteName: name), let socket = ProcessInfo.processInfo.environment["FIXTURE_OWNER_SOCKET"]
+    else { return expect(false, "the service has a socket") }
+    defer { settings.removePersistentDomain(forName: name) }
+    var heard: [String] = []
+    var isClosed = false
+    let store = ServiceStore(settings: settings) { reason in
+      heard.append(reason)
+      guard heard.count == 3 else { return heard.count == 1 }
+      // The window of Touch ID stands until somebody closes it.
+      do { try await Task.sleep(for: .seconds(10)) } catch { isClosed = true }
+      return true
+    }
+    let asks = OwnerAsks(store: store, socket: socket)
+    asks.start()
+    for _ in 0..<250 where heard.count < 4 { try await Task.sleep(for: .milliseconds(20)) }
+    expect(heard == ["answer the first question", "go on after confirmed", "leave after declined", "finish after withdrawn"],
+           "the service hears each answer once: \(heard)")
+    expect(isClosed && !store.asksOwner, "a question that is taken back closes its window")
+    asks.stop()
+  }
+
   /// The app's own requests against a service with invented data.
   @MainActor static func service() async throws {
     let name = "StitchGram-Checks-Store"
     guard let settings = UserDefaults(suiteName: name) else { return expect(false, "settings open") }
     defer { settings.removePersistentDomain(forName: name) }
-    let owner = Owner()
+    let owner = StitchCheckOwner()
     let store = ServiceStore(settings: settings, ownerPasses: owner.pass)
-    store.start()
+    store.feed.start()
     for _ in 0..<100 where store.overview == nil { try await Task.sleep(for: .milliseconds(50)) }
     await store.loadAccess()
     try await accounts(store)
@@ -331,12 +336,12 @@ enum Checks {
     try await store.update(API.KeysUpdateInput(id: made.id, chats: .some(nil), writing: .ask))
     expect(chatKey()?.chats == nil && chatKey()?.writing == .ask && chatKey()?.expiresAt == made.expiresAt, "only the changed settings change")
     expect(owner.asked.isEmpty, "a key that reads or asks needs no owner")
-    owner.present = false
+    owner.agrees = false
     let freed = API.KeysUpdateInput(id: made.id, writing: .allow)
     expect(await cancelled { try await store.update(freed) } && chatKey()?.writing == .ask, "without the owner the key still asks")
     let free = API.KeysIssueInput(name: "Writer", chats: [.string(nobody.id)], writing: .allow)
     expect(await cancelled { _ = try await store.issue(free, for: "main") } && store.access?.keys.contains { $0.name == "Writer" } == false, "without the owner no key writes freely")
-    owner.present = true
+    owner.agrees = true
     try await store.update(freed)
     expect(chatKey()?.writing == .allow, "the owner lets the key write")
     expect(try await store.issue(free, for: "main").hasPrefix("tgk_"), "the owner makes a key that writes")
@@ -352,21 +357,22 @@ enum Checks {
       func decisions() async throws -> Int {
         try await store.client().activity.list(input: .init(limit: 100, changesOnly: false, problemsOnly: false)).entries.count { $0.operation == "decide" }
       }
-      owner.present = false
+      owner.agrees = false
       owner.meanwhile = {
         expect(store.asksOwner, "the other Allow buttons wait")
         expect(await cancelled { try await store.decide(request, allow: true) }, "a second window does not open")
       }
       await store.report { try await store.decide(request, allow: true) }
       expect(store.changeProblem == nil && !store.asksOwner, "a cancelled Allow shows no error")
-      expect(owner.asked.count == asked + 1 && owner.asked.last == "allow “Send message” in Product News", "Allow asks for the owner once and says what for")
+      expect(owner.asked.count == asked + 1 && owner.asked.last == request.question && request.question.hasPrefix("allow “Send message” in Product News: "), "Allow asks for the owner once and says what for")
       await store.loadAccess()
       expect(store.requests.map(\.id) == [request.id], "a cancelled Allow leaves the request")
       expect(try await decisions() == 0, "the service heard nothing of a cancelled Allow")
       await store.report { try await store.decide(request, allow: false) }
       expect(try await decisions() == 1, "Deny goes to the service")
       expect(owner.asked.count == asked + 1, "Deny needs no owner")
-      owner.present = true
+      try await places(store, request)
+      owner.agrees = true
       do {
         try await store.decide(request, allow: true)
         expect(false, "a program that is not the installed app cannot decide")
@@ -396,7 +402,7 @@ enum Checks {
     expect(people == 2 && store.access?.recipients.count == 2, "the people list did not change")
 
     let before = owner.asked.count
-    owner.present = false
+    owner.agrees = false
     expect(await cancelled { try await store.add(bot, note: "x", to: "main") } && owner.asked.count == before + 1, "a new person needs the owner")
 
     // The feed brings the records of the calls above a moment later.
@@ -407,19 +413,22 @@ enum Checks {
     expect(store.news.allSatisfy { $0.outcome == .running } && !store.hasNewProblem, "Clear empties the panel and its warning")
     expect(store.recent.map(\.id) == records, "Clear keeps the records")
     let reopened = ServiceStore(settings: settings)
-    reopened.start()
+    reopened.feed.start()
     for _ in 0..<100 where reopened.overview == nil { try await Task.sleep(for: .milliseconds(50)) }
     expect(!reopened.recent.isEmpty && reopened.news.allSatisfy { $0.outcome == .running } && !reopened.hasNewProblem, "Clear stays after a restart of the app")
 
     let history = History(store: store)
     history.show(.chat("@support_demo_bot", nil))
-    for _ in 0..<40 where history.loading { try await Task.sleep(for: .milliseconds(50)) }
-    expect(!history.entries.isEmpty && history.entries.allSatisfy { $0.target == "512000222" }, "a chat scope finds the other name of the chat")
+    for _ in 0..<40 where history.list.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+    expect(!history.list.records.isEmpty && history.list.records.allSatisfy { $0.target == "512000222" }, "a chat scope finds the other name of the chat")
     history.reveal(1)
-    for _ in 0..<40 where history.loading { try await Task.sleep(for: .milliseconds(50)) }
-    expect(history.scope == nil && history.selected?.id == 1, "a link shows its record outside the current filter")
+    for _ in 0..<40 where history.list.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+    expect(history.scope == nil && history.list.selected?.id == 1, "a link shows its record outside the current filter")
     try await reconnecting(settings)
+    try await switching(settings)
     try await window(store)
+    try await reading(store)
+    try await jumping(store)
     quitting(store)
     try await management(store, owner)
   }
@@ -435,13 +444,150 @@ enum Checks {
       fields[field] = value
       try JSONSerialization.data(withJSONObject: fields).write(to: file)
       let store = ServiceStore(settings: settings)
-      store.start()
+      store.feed.start()
       for _ in 0..<100 where store.problem != problem { try await Task.sleep(for: .milliseconds(50)) }
       expect(store.problem == problem && !store.connected, "a wrong \(field) is explained")
       try saved.write(to: file)
       for _ in 0..<120 where !store.connected { try await Task.sleep(for: .milliseconds(50)) }
       expect(store.connected && store.problem == nil, "the app connects after the \(field) is corrected")
     }
+  }
+
+  /// Another connection and another key, while the line of the one before is open.
+  @MainActor static func switching(_ settings: UserDefaults) async throws {
+    let local = Profile.folder.appending(path: "local.json"), second = Profile.folder.appending(path: "second.json")
+    let saved = try Data(contentsOf: local)
+    try saved.write(to: second)
+    defer {
+      try? saved.write(to: local)
+      try? FileManager.default.removeItem(at: second)
+      settings.removeObject(forKey: "profile")
+    }
+    let store = ServiceStore(settings: settings)
+    func wait(_ what: String, _ isDone: () -> Bool) async throws {
+      for _ in 0..<120 where !isDone() { try await Task.sleep(for: .milliseconds(50)) }
+      expect(isDone(), what)
+    }
+    store.feed.start()
+    try await wait("the first connection answers") { store.connected && store.profile?.name == "local" }
+    store.clearNews()
+    expect(store.cleared != nil, "it has a Clear")
+    store.select("second")
+    expect(store.overview == nil && store.recent.isEmpty, "nothing of the first connection stays")
+    try await wait("the second connection answers") { store.connected && store.overview != nil }
+    expect(store.profile?.name == "second" && store.cleared == nil && !store.news.isEmpty, "with its own list")
+    store.select("local")
+    try await wait("the first one answers again") { store.connected && store.overview != nil }
+    expect(store.cleared != nil && store.news.allSatisfy { $0.outcome == .running }, "and hides what was cleared")
+
+    var fields = try JSONSerialization.jsonObject(with: saved) as? [String: Any] ?? [:]
+    fields["token"] = "old-key"
+    try JSONSerialization.data(withJSONObject: fields).write(to: local)
+    store.feed.start()
+    try await wait("a new line takes the key that is saved now") { store.problem == .denied && !store.connected }
+    try saved.write(to: local)
+    store.feed.start()
+    try await wait("the right key connects at once") { store.connected && store.problem == nil }
+    store.stop()
+  }
+
+  /// The row that is read stays where it is while calls come in above it. A list at its top shows what is new.
+  @MainActor static func reading(_ store: ServiceStore) async throws {
+    let main = MainWindow(store: store)
+    store.onChange = { main.follow() }
+    defer { store.onChange = nil }
+    let window = main.frame.prepare()
+    main.select(.activity)
+    guard let list = main.activity?.list else { return expect(false, "the window has a list") }
+    window.setContentSize(NSSize(width: 1240, height: 420))
+    for _ in 0..<100 where list.rows.count < 10 || main.history.list.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+    window.layoutIfNeeded()
+    let clip = list.scroll.contentView
+    func place() -> [String: Any]? { list.table.stitchReading { list.rows[$0].id } }
+    /// A write makes a record.
+    func call() async throws {
+      let newest = list.rows.first?.id ?? 0
+      _ = try await store.issue(API.KeysIssueInput(name: "Row \(newest)", chats: [.string("512000111")], writing: .deny), for: "main")
+      for _ in 0..<100 where list.rows.first?.id ?? 0 <= newest { try await Task.sleep(for: .milliseconds(50)) }
+      expect(list.rows.first?.id ?? 0 > newest, "a new call comes into the list")
+      window.layoutIfNeeded()
+    }
+    clip.scroll(to: NSPoint(x: 0, y: list.table.rect(ofRow: 6).minY + 7 - clip.contentInsets.top))
+    let before = place()
+    expect(before?["row"] as? Int64 == list.rows[6].id && before?["offset"] as? Double == 7, "the list is read below its top")
+    try await call()
+    let after = place()
+    expect(after?["row"] as? Int64 == before?["row"] as? Int64 && after?["offset"] as? Double == 7, "the row stays in its place, not \(after ?? [:])")
+    clip.scroll(to: NSPoint(x: 0, y: -clip.contentInsets.top))
+    try await call()
+    expect(place() == nil && list.table.rows(in: list.table.visibleRect).contains(0), "a list at its top shows the new call")
+    main.frame.close()
+  }
+
+  /// A notice or the menu names one record, and the list goes to it. Nothing else moves the list.
+  @MainActor static func jumping(_ store: ServiceStore) async throws {
+    let main = MainWindow(store: store)
+    /// As `show` does it. No check brings a window in front of the owner.
+    func open(_ entry: Int64?) {
+      main.frame.prepare().setContentSize(NSSize(width: 1240, height: 420))
+      main.select(.activity)
+      if let entry { main.reveal(entry) }
+    }
+    func shows(_ id: Int64, _ what: String) async throws {
+      func inSight() -> Bool {
+        guard let list = main.activity?.list, let row = list.rows.firstIndex(where: { $0.id == id }) else { return false }
+        main.frame.window?.layoutIfNeeded()
+        let clip = list.scroll.contentView, place = list.table.rect(ofRow: row)
+        return list.table.selectedRow == row && place.minY >= clip.bounds.minY + clip.contentInsets.top - 1 && place.maxY <= clip.bounds.maxY + 1
+      }
+      for _ in 0..<100 where !inSight() { try await Task.sleep(for: .milliseconds(50)) }
+      try await Task.sleep(for: .milliseconds(300))
+      expect(inSight(), "\(what): the record is selected and in sight, not at \(main.activity?.list.scroll.contentView.bounds.minY ?? -1)")
+    }
+    open(1)
+    try await shows(1, "a new window")
+    guard let list = main.activity?.list else { return expect(false, "the window has a list") }
+    let clip = list.scroll.contentView, newest = list.rows[0].id
+    main.reveal(newest)
+    try await shows(newest, "from the end to the top")
+    clip.scroll(to: NSPoint(x: 0, y: list.table.rect(ofRow: list.rows.count - 1).minY))
+    main.reveal(newest)
+    try await shows(newest, "the record that is selected already")
+    main.history.filter = .problems
+    for _ in 0..<100 where main.history.list.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+    main.reveal(1)
+    try await shows(1, "a record that the filter hides")
+    clip.scroll(to: NSPoint(x: 0, y: -clip.contentInsets.top))
+    main.history.list.selection = list.rows[list.rows.count - 2].id
+    try await Task.sleep(for: .milliseconds(300))
+    expect(list.table.selectedRow == list.rows.count - 2 && clip.bounds.minY == -clip.contentInsets.top, "a selection alone moves nobody")
+    main.frame.close()
+  }
+
+  /// A program outside names a place, and the window says what it really shows.
+  @MainActor static func places(_ store: ServiceStore, _ request: Approval) async throws {
+    let main = MainWindow(store: store)
+    func opens(_ place: API.WindowPlace, _ what: String) async throws {
+      main.frame.prepare()
+      main.go(to: place)
+      for _ in 0..<100 where main.shownPlace != place { try await Task.sleep(for: .milliseconds(50)) }
+      expect(main.shownPlace == place, "\(what), not \(String(describing: main.shownPlace))")
+    }
+    func place(_ screen: API.WindowPlaceScreen, entry: Int64? = nil, caller: String? = nil, request: String? = nil) -> API.WindowPlace {
+      .init(screen: screen, entry: entry, caller: caller, request: request)
+    }
+    expect(main.shownPlace == nil, "a window that is not open shows nothing")
+    try await opens(place(.access, request: request.id), "a waiting write opens")
+    try await opens(place(.access), "Access alone has no marked write")
+    guard let caller = store.recent.first?.caller else { return expect(false, "a record has a caller") }
+    try await opens(place(.activity, caller: caller), "the records of one caller open")
+    try await opens(place(.activity, entry: 1), "an old record opens after them")
+    try await opens(place(.activity), "Activity alone has no record")
+    try await opens(place(.service), "Service opens")
+    main.go(to: place(.access, request: "gone"))
+    try await Task.sleep(for: .milliseconds(200))
+    expect(main.shownPlace == place(.access), "a write that is gone is not shown")
+    main.frame.close()
   }
 
   /// The owner said no, and nobody has to hear about it.
@@ -453,7 +599,7 @@ enum Checks {
   /// No section may decide the width of the window. The user does.
   @MainActor static func window(_ store: ServiceStore) async throws {
     let main = MainWindow(store: store)
-    let window = main.prepare()
+    let window = main.frame.prepare()
     func resizes(_ name: String) async throws {
       for width in [1300.0, 700, 1300] {
         window.setContentSize(NSSize(width: width, height: 700))
@@ -470,18 +616,42 @@ enum Checks {
     main.narrow(to: .caller("a caller with a rather long name"))
     try await resizes("Activity with a filter")
     window.close()
+    try await details(main)
+  }
+
+  /// The person closed the details, and that holds for the next window of the same process.
+  @MainActor static func details(_ main: MainWindow) async throws {
+    main.frame.prepare()
+    main.select(.activity)
+    main.choice.detailsStayClosed = false
+    main.split?.setDetails(open: true)
+    main.split?.toggleDetails()
+    let first = main.split
+    main.frame.close()
+    expect(main.split == nil && !main.frame.isOpen, "closing lets go of the parts")
+    main.frame.prepare()
+    main.split?.offerDetails()
+    try await Task.sleep(for: .milliseconds(400))
+    expect(main.split !== first && main.split?.showsDetails == false, "a choice in the next window leaves the details closed")
+    main.choice.detailsStayClosed = false
+    main.split?.offerDetails()
+    try await Task.sleep(for: .milliseconds(400))
+    expect(main.split?.showsDetails == true, "without that decision a choice opens them")
+    main.frame.close()
   }
 
   /// The user's Quit closes the window and keeps the menu bar item. Every other request ends the app.
   @MainActor static func quitting(_ store: ServiceStore) {
     let main = MainWindow(store: store)
     let app = StitchApp { _ in }
-    app.leave = { main.close() }
+    app.leave = { main.frame.close() }
     for request in [StitchApp.QuitRequest.menu, .event(sender: "com.apple.dock")] {
-      let window = main.prepare()
-      window.beginSheet(NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: .titled, backing: .buffered, defer: true))
+      let window = main.frame.prepare()
+      let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: .titled, backing: .buffered, defer: true)
+      sheet.stitchFollowViewer()
+      window.beginSheet(sheet)
       expect(app.reply(to: request) == .terminateCancel, "\(request) keeps the app")
-      expect(main.window == nil && window.sheets.isEmpty, "\(request) closes the window and its sheet")
+      expect(!main.frame.isOpen && window.sheets.isEmpty, "\(request) closes the window and its sheet")
       expect(app.reply(to: request) == .terminateCancel, "\(request) without a window keeps the app")
     }
     for sender in ["com.apple.loginwindow", "com.apple.osascript", nil] {
@@ -493,7 +663,7 @@ enum Checks {
 
   /// The start turns the login item on once. After that only the person decides, also after an update.
   @MainActor static func login() throws {
-    let suite = "StitchGramChecks.\(UUID().uuidString)"
+    let suite = "StitchGram-Checks-Login"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     var status = SMAppService.Status.notRegistered
@@ -515,7 +685,7 @@ enum Checks {
     expect(StitchLoginItem(system: system).state == .notInstalled, "a build outside Applications has no login item")
   }
 
-  static func panel() {
+  @MainActor static func panel() {
     let screen = CGRect(x: 0, y: 0, width: 1440, height: 870)
     let layout = StitchMenuPanelLayout(width: PanelView.width)
     let frame = layout.frame(contentHeight: 2000, anchor: CGRect(x: 1400, y: 875, width: 24, height: 24), visibleFrame: screen)

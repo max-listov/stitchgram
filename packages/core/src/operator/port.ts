@@ -2,8 +2,10 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { AppError } from 'stitchkit/contract';
 import { writeFileAtomicSync } from 'stitchkit/files';
+import { localProfileFile } from '../core/paths';
 import { environment } from '../env';
-import { localProfileFile, moveLocalProfile } from '../server/operator-key';
+import { requireUnused } from '../host/port';
+import { moveLocalProfile } from '../server/operator-key';
 import { type Installation, portOf, startService, whileStopped } from './setup';
 
 export interface PortChange {
@@ -18,20 +20,6 @@ export function withPort(settings: string, port: number): string {
   const line = /^[ \t]*(?:export[ \t]+)?API_PORT[ \t]*=.*$/gm;
   if (line.test(settings)) return settings.replace(line, `API_PORT=${port}`);
   return `${settings}${settings === '' || settings.endsWith('\n') ? '' : '\n'}API_PORT=${port}\n`;
-}
-
-function requireUnused(port: number) {
-  try {
-    void Bun.serve({ hostname: '127.0.0.1', port, fetch: () => new Response() }).stop(
-      true,
-    );
-  } catch (error) {
-    throw new AppError('PORT_IN_USE', {
-      message: `The port ${port} cannot be used. Another program may hold it.`,
-      status: 409,
-      cause: error,
-    });
-  }
 }
 
 /** What a file has now, and how to bring it back. */

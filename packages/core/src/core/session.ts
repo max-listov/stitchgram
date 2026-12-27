@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { open, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MAIN_ACCOUNT, type SessionProblem } from '@stitchgram/shared';
-import { writeFileAtomic } from 'stitchkit/files';
+import { isOwnerOnly, writeFileAtomic } from 'stitchkit/files';
 import { commandPrefix } from './paths';
 
 /**
@@ -48,15 +48,16 @@ interface SecretStore {
   delete(item: { service: string; name: string }): Promise<boolean>;
 }
 
+export const sessionFile = (root: string, account: string) =>
+  join(root, account === MAIN_ACCOUNT ? 'session.txt' : `session.${account}.txt`);
+
 /** macOS has the login keychain. A Linux server has nothing like it without a desktop, so there it is a private file. */
 export function accountSessions(
   root: string,
   platform: NodeJS.Platform = process.platform,
 ): Sessions {
   return (account) => {
-    const file = fileSession(
-      join(root, account === MAIN_ACCOUNT ? 'session.txt' : `session.${account}.txt`),
-    );
+    const file = fileSession(sessionFile(root, account));
     return platform === 'darwin' ? keychainSession(`${account} in ${root}`, file) : file;
   };
 }
@@ -85,7 +86,7 @@ async function readPrivate(path: string, allowOpen: boolean): Promise<string> {
   try {
     const info = await file.stat();
     if (!info.isFile()) throw unreadable();
-    if (!allowOpen && (info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0))
+    if (!allowOpen && !isOwnerOnly(info))
       throw new SessionRejected(
         'SESSION_NOT_PRIVATE',
         `Other users of this computer can reach the Telegram session file. Run chmod 600 on it, or sign in again: ${commandPrefix} login`,

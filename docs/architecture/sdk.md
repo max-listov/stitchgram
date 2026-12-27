@@ -3,7 +3,7 @@ title: StitchGram TypeScript SDK
 description: Install the client, choose the credential for a job and reconcile uncertain bot actions.
 status: active
 created: 2026-12-12 12:13 +04:00
-updated: 2026-12-23 10:48 +04:00
+updated: 2026-12-26 20:23 +04:00
 type: architecture
 ---
 
@@ -34,7 +34,7 @@ bun install --frozen-lockfile
 bun run sdk:pack
 ```
 
-The archive, its checksum and a manifest are in `dist/sdk/`. Use `bun run sdk:verify` for a temporary build that exercises the same checks.
+The archive is in `dist/sdk/`, and it appears there only when every check has passed. The command prints its SHA-256. Use `bun run sdk:verify` for the same checks without an archive.
 
 The `sdk` section of the [shared manifest](../../packages/shared/package.json) owns the version and the peer ranges. The workspace dependencies select the versions used to build and test it. The packer rejects an installed peer outside the declared range. Review compatibility before changing a range, and raise the version when the contents change.
 
@@ -55,7 +55,7 @@ The producer never edits another checkout. To try the archive, use `manifest.tar
 
 | Credential | Client | Methods |
 | --- | --- | --- |
-| Operator | `createStitchGramClient` | `account` exposes the [52 account operations](account-operations.md). `keys` exposes `list`, `issue`, `update`, `revoke` and `approvals`. `testAdmin` exposes `grants`, `issue`, `update`, `revoke` and `audit`. `activity` exposes `list`, `overview`, `access`, `peers` and `photo`. |
+| Operator | `createStitchGramClient` | `account` exposes the [54 account operations](account-operations.md). `keys` exposes `list`, `issue`, `update`, `revoke` and `approvals`. `testAdmin` exposes `grants`, `issue`, `update`, `revoke` and `audit`. `activity` exposes `list`, `overview`, `access`, `peers` and `photo`. |
 | [Chat key](chat-keys.md) | `createStitchGramKeyClient` | `account` exposes the 22 operations that a chat key can use. `key` exposes `status` and `approval`. |
 | One bot grant | `createStitchGramTestClient` | `test` exposes only `status`, `run` and `receipt`. |
 
@@ -83,7 +83,7 @@ export async function page(baseUrl: string, token: string, channel: string, sign
 }
 ```
 
-A null cursor ends the history. File operations take absolute paths on the service host, outside its checkout. The operator's grants are available through `client.testAdmin.grants()`. When issuing a [bot grant](scoped-testing.md), pass the returned token directly to the intended runner through a private channel. It is returned once.
+Each message has its [author, topic and the message that it answers](account-operations.md#what-a-message-says). A null cursor ends the history. File operations take absolute paths on the service host, outside its checkout. The operator's grants are available through `client.testAdmin.grants()`. When issuing a [bot grant](scoped-testing.md), pass the returned token directly to the intended runner through a private channel. It is returned once.
 
 ### Ask before writing
 
@@ -105,7 +105,7 @@ export async function say(baseUrl: string, token: string, channel: string, messa
 }
 ```
 
-`waiting` means that the owner has not answered yet. Call `key.approval` again.
+`waiting` means that the owner has not answered yet. Call `key.approval` again, or `key.withdraw` when you no longer want the write.
 
 ### Reconcile a bot action
 
@@ -132,7 +132,7 @@ Keep one stable `actionKey` per logical action. A write can have reached Telegra
 
 - Each method accepts the contract input and an optional second argument `{ signal }`. For a zero-input request with cancellation, use `test.status({}, { signal })`. Without options, `test.status()` is sufficient.
 - Every client validates the input and applies schema defaults before dispatch. StitchKit handles routing, deadlines and output validation. The service independently validates each request and authorizes its effects.
-- The default deadline is 30 seconds. Set `timeoutMs` on the client. `waitForMessage` has its own deadline of 75 seconds. Calls make no automatic retries.
+- The default deadline is 30 seconds. Set `timeoutMs` on the client. Some operations have a deadline of their own: `waitForMessage` 75 seconds, `saveHistory` and `downloadMedia` 10 minutes, `transcribeMessages` one hour. Calls make no automatic retries.
 - `StitchGramError.kind` distinguishes `configuration`, `input`, `http`, `output`, `timeout`, `aborted` and `transport`. The HTTP refusal carries its status and a validated code for a structured 4xx. Other HTTP failures use `STITCHGRAM_HTTP_ERROR`, with the two exceptions in the next item. A local error has status zero. Avoid logging tokens, action text or upstream bodies.
 - A 503 with `TELEGRAM_UNAVAILABLE` or `APPLICATION_NOT_ACCEPTING` means that the service refused the call before sending it to Telegram. An operation with several steps, such as publishing a folder, may already have completed earlier ones. Inspect the destination before repeating it.
 - `retryAfterMs` is set when Telegram asks for a pause (`TELEGRAM_RETRY_AFTER`). The SDK does not wait or retry for you. A bot action reports the same pause in its result.
@@ -141,7 +141,7 @@ Keep one stable `actionKey` per logical action. A write can have reached Telegra
 - `fields` lists the paths of the rejected fields for an `input` error. It omits their values and the names of unknown keys.
 - Import `telegramInputs` and `telegramOutputs` from `@stitchgram/sdk/telegram`. [Bot schemas and types](../../packages/shared/src/testing.ts) live in `@stitchgram/sdk/testing`. An application that installs StitchGram imports `product` from `@stitchgram/sdk/product`: the repository, the command and the public key of the releases. Relays can use `testGrantDraft` and `testPublicAction` to keep operator identity and button intent under their own control.
 
-SDK 0.8.1 requires StitchKit `>=0.147.0 <0.151.0`. Its account overview names the `problem` of an account that does not connect, so `activity.overview` needs the service 0.6.0 or newer. Its typed JSON POST adapter prepares each input once and sends the validated value with defaults applied. The clients retain separate credentials, cancellation and error handling.
+SDK 0.8.2 requires StitchKit `>=0.147.0 <0.153.0`. Its account overview names the `problem` of an account that does not connect, so `activity.overview` needs the service 0.6.0 or newer. Its typed JSON POST adapter prepares each input once and sends the validated value with defaults applied. The clients retain separate credentials, cancellation and error handling.
 
 The [package builder](../../packages/shared/scripts/package-sdk.ts) checks the installed exports under Node and Bun. StitchKit checks forbidden imports in declarations and in the browser dependency graph, including installed peers. It bundles each of the three entry points and loads it in an isolated context without Node or DOM globals. Keep operator tokens out of browser code.
 

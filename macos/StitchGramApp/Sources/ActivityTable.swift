@@ -1,10 +1,15 @@
 import AppKit
-import Observation
 import SwiftUI
 
-/// The journal as a native table: thousands of rows with reused cells.
+/// The journal in the window: its columns, its cells and what stands around the list.
 @MainActor
-final class ActivityTable: NSViewController, NSTableViewDelegate, NSMenuDelegate {
+final class ActivityTable: NSViewController {
+  struct Line: Identifiable, Equatable {
+    let entry: Entry
+    /// It arrives after its row is drawn, so a row with a photo is another row.
+    let photo: NSImage?
+    var id: Int64 { entry.id }
+  }
   private enum Column: String, CaseIterable {
     case time = "Time", action = "Action", target = "Chat", caller = "Who", source = "From", result = "Result"
     var width: CGFloat {
@@ -22,14 +27,12 @@ final class ActivityTable: NSViewController, NSTableViewDelegate, NSMenuDelegate
   private let history: History
   private let onSelect: () -> Void
   private let showActivity: (JournalScope) -> Void
-  private var underBar: NSLayoutConstraint?
-  private var bar: NSView?
-  private let table = NSTableView()
-  private let summary = NSTextField(labelWithString: "")
-  private var rows: [Int64: Entry] = [:]
-  private var source: NSTableViewDiffableDataSource<Int, Int64>?
-  private var empty: NSHostingView<EmptyHistory>?
-  private var fitted = false
+  private var watches: [AnyObject] = []
+  private(set) lazy var list = StitchTable<Line>(
+    name: "StitchGram.Activity",
+    // Times and results have a known length. The names share the rest of the width.
+    columns: Column.allCases.map { .init(title: $0.rawValue, width: $0.width, isFixed: $0 == .time || $0 == .result) }
+  ) { [unowned self] line, column, table in Column(rawValue: column).map { cell(line, $0, table) } }
 
   init(store: ServiceStore, history: History, onSelect: @escaping () -> Void, showActivity: @escaping (JournalScope) -> Void) {
     self.store = store
@@ -41,55 +44,34 @@ final class ActivityTable: NSViewController, NSTableViewDelegate, NSMenuDelegate
   required init?(coder: NSCoder) { nil }
 
   override func loadView() {
-    for column in Column.allCases {
-      let value = NSTableColumn(identifier: .init(column.rawValue))
-      value.title = column.rawValue
-      value.width = column.width
-      value.minWidth = 60
-      // Times and results have a known length. The names share the rest of the width.
-      if column == .time || column == .result { value.resizingMask = .userResizingMask }
-      table.addTableColumn(value)
+    list.table.style = .inset
+    list.table.rowHeight = 30
+    list.table.setAccessibilityLabel("Activity")
+    list.onChoose = { [history, onSelect] id in
+      history.list.selection = id
+      if id != nil { onSelect() }
     }
-    table.style = .inset
-    table.rowHeight = 30
-    table.usesAlternatingRowBackgroundColors = false
-    table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-    table.autosaveName = "StitchGram.Activity"
-    table.autosaveTableColumns = true
-    table.delegate = self
-    table.setAccessibilityLabel("Activity")
-    table.menu = NSMenu()
-    table.menu?.delegate = self
-    source = NSTableViewDiffableDataSource(tableView: table) { [weak self] table, column, _, id in
-      self?.cell(table, column, id) ?? NSView()
-    }
-    let scroll = NSScrollView()
-    scroll.documentView = table
-    scroll.hasVerticalScroller = true
-    scroll.drawsBackground = true
-    scroll.contentView.postsBoundsChangedNotifications = true
-    NotificationCenter.default.addObserver(self, selector: #selector(scrolled),
-      name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+    list.onEnd = { [history] in history.list.loadMore() }
+    list.menu = { [unowned self] in menu(of: $0.entry) }
+    list.empty = { [store, history] in NSHostingView(rootView: EmptyHistory(store: store, history: history)) }
 
+    let summary = NSTextField(labelWithString: "")
     summary.font = .systemFont(ofSize: 11)
     summary.textColor = .secondaryLabelColor
     summary.alignment = .center
-    let empty = NSHostingView(rootView: EmptyHistory(store: store, history: history))
-    self.empty = empty
     let bar = NSHostingView(rootView: ScopeBar(history: history))
     // Without a filter the bar is empty. Its zero width must not become the width of the window.
     bar.sizingOptions = .intrinsicContentSize
     bar.setContentHuggingPriority(.init(1), for: .horizontal)
     bar.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-    self.bar = bar
-    let root = NSView()
-    for item in [scroll, summary, empty, bar] {
+    let root = NSView(), scroll = list.scroll
+    for item in [scroll, summary, bar] {
       item.translatesAutoresizingMaskIntoConstraints = false
       root.addSubview(item)
     }
     let top = scroll.topAnchor.constraint(equalTo: root.topAnchor)
     top.priority = .defaultHigh
-    underBar = scroll.topAnchor.constraint(equalTo: bar.bottomAnchor)
+    let underBar = scroll.topAnchor.constraint(equalTo: bar.bottomAnchor)
     NSLayoutConstraint.activate([
       top,
       bar.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
@@ -101,107 +83,41 @@ final class ActivityTable: NSViewController, NSTableViewDelegate, NSMenuDelegate
       summary.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
       summary.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
       summary.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -7),
-      empty.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-      empty.centerYAnchor.constraint(equalTo: root.centerYAnchor),
-      empty.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -40),
     ])
     view = root
-    observe()
-    observePhotos()
-  }
-
-  /// A photo arrives after its row is drawn. Only the visible chats are drawn again.
-  private func observePhotos() {
-    withObservationTracking { _ = store.photos.images.count } onChange: { [weak self] in
-      Task { @MainActor in
-        guard let self else { return }
-        let shown = self.table.rows(in: self.table.visibleRect)
-        let column = self.table.column(withIdentifier: .init(Column.target.rawValue))
-        if column >= 0, let rows = Range(shown) {
-          self.table.reloadData(forRowIndexes: IndexSet(integersIn: rows), columnIndexes: [column])
+    watches = [
+      StitchWatch({ [store, history] in
+        history.list.records.map { entry in
+          Line(entry: entry, photo: entry.pictured.flatMap(store.photos.of(entry.account).image))
         }
-        self.observePhotos()
-      }
-    }
+      }) { [list] in list.show($0) },
+      StitchWatch({ [history] in history.list.selection }) { [list] in list.choose($0) },
+      StitchWatch({ [history] in history.scope != nil }) {
+        bar.isHidden = !$0
+        underBar.isActive = $0
+      },
+      StitchWatch({ [history] in Self.summary(history.list.records.count, of: history.list.total) }) { summary.stringValue = $0 },
+    ]
   }
 
-  /// The columns fill the width from the start, so the result is visible without scrolling.
-  override func viewDidLayout() {
-    super.viewDidLayout()
-    guard !fitted, view.bounds.width > 0 else { return }
-    fitted = true
-    table.sizeToFit()
+  private static func summary(_ count: Int, of total: Int64) -> String {
+    count == 0 ? "" : Int64(count) < total ? "\(count.formatted()) of \(total.formatted()) records" : "\(total.formatted()) records"
   }
 
-  private func observe() {
-    withObservationTracking { render() } onChange: { [weak self] in
-      Task { @MainActor in self?.observe() }
-    }
-  }
-
-  private func render() {
-    let entries = history.entries
-    bar?.isHidden = history.scope == nil
-    underBar?.isActive = history.scope != nil
-    let next = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
-    let changed = entries.compactMap { entry in
-      rows[entry.id].flatMap { Self.differs($0, entry) ? entry.id : nil }
-    }
-    rows = next
-    var snapshot = NSDiffableDataSourceSnapshot<Int, Int64>()
-    snapshot.appendSections([0])
-    snapshot.appendItems(entries.map(\.id))
-    snapshot.reloadItems(changed)
-    source?.apply(snapshot, animatingDifferences: false)
-    empty?.isHidden = !entries.isEmpty
-    summary.stringValue = entries.isEmpty ? ""
-      : Int64(entries.count) < history.total
-        ? "\(entries.count.formatted()) of \(history.total.formatted()) records"
-        : "\(history.total.formatted()) records"
-    let selected = history.selection.flatMap { source?.row(forItemIdentifier: $0) } ?? -1
-    if selected != table.selectedRow {
-      if selected >= 0 {
-        table.selectRowIndexes([selected], byExtendingSelection: false)
-        table.scrollRowToVisible(selected)
-      } else {
-        table.deselectAll(nil)
-      }
-    }
-  }
-
-  /// Only the outcome and the traced process change after an entry is written.
-  private static func differs(_ old: Entry, _ new: Entry) -> Bool {
-    old.outcome != new.outcome || old.caller != new.caller || old.origin != new.origin
-  }
-
-  func tableViewSelectionDidChange(_ notification: Notification) {
-    let id = table.selectedRow < 0 ? nil : source?.itemIdentifier(forRow: table.selectedRow)
-    guard history.selection != id else { return }
-    history.selection = id
-    if id != nil { onSelect() }
-  }
-
-  func menuNeedsUpdate(_ menu: NSMenu) {
-    menu.removeAllItems()
-    guard table.clickedRow >= 0, let entry = source?.itemIdentifier(forRow: table.clickedRow).flatMap({ rows[$0] }) else { return }
-    func add(_ title: String, _ action: @escaping () -> Void) { menu.addItem(ClosureItem(title, action)) }
+  private func menu(of entry: Entry) -> [NSMenuItem] {
+    var items: [NSMenuItem] = []
     if let chat = entry.target {
-      if TelegramLink.opens(chat) { add("Open in Telegram") { [store] in store.openChat(chat, account: entry.account) } }
-      add("Show Activity in \(entry.place ?? chat)") { [showActivity] in showActivity(.chat(chat, entry.place)) }
+      if TelegramLink.opens(chat) { items.append(.stitch("Open in Telegram") { [store] in store.openChat(chat, account: entry.account) }) }
+      items.append(.stitch("Show Activity in \(entry.place ?? chat)") { [showActivity] in showActivity(.chat(chat, entry.place)) })
     }
-    add("Show Activity of \(entry.caller)") { [showActivity] in showActivity(.caller(entry.caller)) }
+    items.append(.stitch("Show Activity of \(entry.caller)") { [showActivity] in showActivity(.caller(entry.caller)) })
+    return items
   }
 
-  @objc private func scrolled() {
-    guard let last = rows.isEmpty ? nil : table.rows(in: table.visibleRect).upperBound,
-          last > rows.count - 20 else { return }
-    history.loadMore()
-  }
-
-  private func cell(_ table: NSTableView, _ column: NSTableColumn, _ id: Int64) -> NSView {
-    guard let entry = rows[id], let kind = Column(rawValue: column.identifier.rawValue) else { return NSView() }
-    let cell = table.makeView(withIdentifier: column.identifier, owner: nil) as? EntryCell
-      ?? EntryCell(column.identifier, icon: kind != .time && kind != .source)
+  private func cell(_ line: Line, _ kind: Column, _ table: NSTableView) -> NSView {
+    let entry = line.entry, name = NSUserInterfaceItemIdentifier(kind.rawValue)
+    let cell = table.makeView(withIdentifier: name, owner: nil) as? EntryCell
+      ?? EntryCell(name, icon: kind != .time && kind != .source)
     var color = NSColor.labelColor
     var symbol: String?
     var photo: NSImage?
@@ -218,11 +134,11 @@ final class ActivityTable: NSViewController, NSTableViewDelegate, NSMenuDelegate
       if let peer = entry.target {
         let photos = store.photos.of(entry.account)
         if entry.pictured != nil { photos.want(peer) }
-        photo = entry.pictured.flatMap(photos.image)?.circle(20) ?? Monogram(peer: peer, name: text).image(20)
+        photo = line.photo?.circle(20) ?? Monogram(peer: peer, name: text).image(20)
       } else if entry.place == nil { color = .tertiaryLabelColor }
     case .caller:
       text = entry.caller
-      photo = entry.agent.flatMap { AgentIcon.image($0, size: 15) }
+      photo = entry.agent.flatMap { StitchMarks.agents.image($0, size: 15) }
       if photo == nil { symbol = CallerIcon.program }
     case .source:
       text = entry.source
@@ -237,17 +153,6 @@ final class ActivityTable: NSViewController, NSTableViewDelegate, NSMenuDelegate
     cell.toolTip = kind == .time ? Clock.exact(entry.date) : kind == .source ? entry.origin : text
     return cell
   }
-}
-
-private final class ClosureItem: NSMenuItem {
-  private let run: () -> Void
-  init(_ title: String, _ run: @escaping () -> Void) {
-    self.run = run
-    super.init(title: title, action: #selector(perform as () -> Void), keyEquivalent: "")
-    target = self
-  }
-  required init(coder: NSCoder) { fatalError("Not in a nib") }
-  @objc private func perform() { run() }
 }
 
 /// Says that the list is not the whole journal.
@@ -315,7 +220,7 @@ private struct EmptyHistory: View {
       } actions: {
         ProblemActions(problem: problem, store: store)
       }
-    } else if history.loading || store.overview == nil {
+    } else if history.list.isLoading || store.overview == nil {
       ProgressView()
     } else if !history.search.isEmpty {
       ContentUnavailableView.search(text: history.search)

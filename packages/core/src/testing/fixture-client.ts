@@ -109,6 +109,20 @@ export const inChannel = new Api.PeerChannel({ channelId: fixture.channel.id });
 export const inGroup = new Api.PeerChannel({ channelId: fixture.group.id });
 export const withFriend = new Api.PeerUser({ userId: fixture.friend.id });
 
+/** One line of the chat list. */
+export const dialogOf = (peer: Api.TypePeer, topMessage: number, unreadCount = 0) =>
+  new Api.Dialog({
+    peer,
+    topMessage,
+    readInboxMaxId: 0,
+    readOutboxMaxId: 0,
+    unreadCount,
+    unreadMentionsCount: 0,
+    unreadReactionsCount: 0,
+    unreadPollVotesCount: 0,
+    notifySettings: new Api.PeerNotifySettings({}),
+  });
+
 export function noUpdates(chats: Api.TypeChat[] = []) {
   return new Api.Updates({ updates: [], users: [], chats, date: 0, seq: 0 });
 }

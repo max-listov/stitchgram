@@ -10,7 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { accountSessions } from '../core/session';
-import type { ServiceManager } from '../host/manager';
+import type { ServiceManager } from '../host/managed';
 import { changePort, withPort } from './port';
 import { type Installation, portOf } from './setup';
 
@@ -53,8 +53,13 @@ function installation(calls: string[], accepts: (port: number) => boolean): Inst
       return {};
     },
     restart: async () => ({}),
-    uninstall: async () => ({}),
-    status: async () => ({ installed: true, running: state.running, startsAtBoot: true }),
+    uninstall: async () => ({ serviceRemoved: true }),
+    status: async () => ({
+      installed: true,
+      running: state.running,
+      startsAtBoot: true,
+      unfinished: false,
+    }),
   };
   const asked = () => Promise.reject(new Error('asked'));
   return {

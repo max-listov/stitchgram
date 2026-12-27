@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { accountHeader } from './accounts';
 import { clientOriginHeader, decodeClientOrigin } from './client-origin';
 import { chatKeyOperations } from './keys';
+import { telegramInputs } from './schemas/telegram';
 import {
   createStitchGramClient,
   createStitchGramKeyClient,
@@ -530,4 +531,21 @@ test('a redirect cannot forward operator credentials to a second path', async ()
   } finally {
     await server.stop(true);
   }
+});
+
+test('every account operation takes a purpose, and a time without an offset gets an example', () => {
+  for (const [name, schema] of Object.entries(telegramInputs))
+    expect([name, 'purpose' in schema.shape]).toEqual([name, true]);
+  const { purpose } = telegramInputs.sendFile.parse({
+    channel: 'me',
+    file: '/a',
+    purpose: ' Show the plan ',
+  });
+  expect(purpose).toBe('Show the plan');
+  const history = (since: string) =>
+    telegramInputs.iterMessages.safeParse({ channel: 'me', since });
+  expect(history('2026-05-31T09:00:00+02:00').success).toBe(true);
+  expect(history('2026-05-31').error?.issues[0]?.message).toContain(
+    'such as 2026-05-31T09:00:00+02:00',
+  );
 });

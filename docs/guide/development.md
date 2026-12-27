@@ -3,7 +3,7 @@ title: Development
 description: Run the checks, try a local SDK build and update the dependencies.
 status: active
 created: 2026-12-22 17:11 +04:00
-updated: 2026-12-23 10:48 +04:00
+updated: 2026-12-26 20:23 +04:00
 type: guide
 ---
 
@@ -20,7 +20,7 @@ bun run sdk:verify
 bun run app:check   # macOS only
 ```
 
-`bun run gate` runs DevKit quality checks and the full sequence above. The quality checks refuse code that is not formatted or breaks a lint rule: `bunx biome check --write .` formats the tree and applies the safe fixes. `bun run sdk:pack` writes a verified archive of the SDK and its checksum to `dist/sdk/`.
+`bun run gate` runs DevKit quality checks and the full sequence above. The quality checks refuse code that is not formatted or breaks a lint rule: `bunx biome check --write .` formats the tree and applies the safe fixes. `bun run sdk:pack` writes a verified archive of the SDK to `dist/sdk/` and prints its SHA-256.
 
 For [local SDK development](../architecture/sdk.md#try-a-local-build), run `bun run dev:sdk` and check freshness and integrity with `bun run dev:sdk:status`.
 
@@ -28,15 +28,22 @@ For [local SDK development](../architecture/sdk.md#try-a-local-build), run `bun 
 
 `bun run app:dev -- --sign-in` opens the development app with an invented sign-in. The code `00000` and the password `wrong` are refused, and every other value is accepted. The app starts the program named in `STITCHGRAM_PROGRAM`, or the installed one when the variable is empty.
 
-`bun run build:release` builds the files of a release in `dist/release/`: a program for each platform, the [SDK](../architecture/sdk.md), the [install script](../../scripts/install.sh), and `stitchgram-licenses.txt`. It stops when npm already has this version of the SDK with other contents, and when a new SDK is built with an unpublished StitchKit. Add `-- --only darwin-arm64` to build for one platform, and `-- --app <archive>` to take a signed app from another Mac. It needs a Mac with Swift and a Developer ID identity. It publishes nothing, and it stops when a file contains a path of this computer.
+`bun run build:release` builds the files of a release in `dist/release/`: a program for each platform, the [SDK](../architecture/sdk.md), the install script, and `stitchgram-licenses.txt`. It stops when npm already has this version of the SDK with other contents, and when a new SDK is built with an unpublished StitchKit. Add `-- --only darwin-arm64` to build for one platform, and `-- --app <archive>` to take a signed app from another Mac. It needs a Mac with Swift and a Developer ID identity. It publishes nothing, and it stops when a file contains a path of this computer.
 
-`bun run seal:release` then writes `manifest.json`, `SHA256SUMS` and its signature. It compiles nothing, so no compiler runs beside the key. The Ed25519 key comes from `STITCHGRAM_RELEASE_SIGNING_KEY`, or from the file named in `STITCHGRAM_RELEASE_KEY`. Its public half is in [product.ts](../../packages/shared/src/product.ts) and in the script, and any other key is refused. `devkit installable` of StitchDevKit writes and signs the manifest and the checksums, and its `verify` command checks a finished folder. After a change of the script, run `devkit installable prove` in a container without a network: it starts the script for real.
+`bun run seal:release` then writes `manifest.json`, `SHA256SUMS` and its signature. It compiles nothing, so no compiler runs beside the key. The Ed25519 key comes from `STITCHGRAM_RELEASE_SIGNING_KEY`, or from the file named in `STITCHGRAM_RELEASE_KEY`. Its public half is in [product.ts](../../packages/shared/src/product.ts), and any other key is refused. `devkit installable` of StitchDevKit writes the install script from [installer.ts](../../packages/core/scripts/installer.ts), the manifest and the checksums, and signs them. Its `verify` command checks a finished folder.
+
+After the script puts a new program in place, it runs `stitchgram settle`. This hidden [command](../../packages/core/src/operator/settle.ts) brings the service and the app to the version of the program and starts nothing that you stopped. When it fails, the script puts the previous program back. After a change here, prove the installation, the update and the return with two builds:
+
+```sh
+cd packages/core
+bunx devkit installable prove --product scripts/installer.ts --folder <new build> --older <old build>
+```
 
 To try the script before a release, install [from that folder](service.md#install-from-another-program). To try the download, serve the folder in a second terminal and set the address. Only `https` and the loopback address are accepted.
 
 ```sh
 python3 -m http.server 8931 --bind 127.0.0.1 --directory dist/release
-STITCHGRAM_RELEASE=http://127.0.0.1:8931 sh scripts/install.sh
+STITCHGRAM_RELEASE=http://127.0.0.1:8931 sh dist/release/install.sh
 ```
 
 ## How a release is made
@@ -80,7 +87,7 @@ There is no npm token. The package on npm trusts the repository, the workflow `r
 
 ### Change the key
 
-**To change the key of the releases,** name both public keys in `product.ts`, put the new one into `install.sh` and sign one release with both. Then remove the previous one. A reader that knows only one of them accepts the release in between.
+**To change the key of the releases,** name both public keys in `product.ts` and sign one release with both. Then remove the previous one. A reader that knows only one of them accepts the release in between.
 
 ## Updating dependencies
 

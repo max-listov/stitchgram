@@ -15,6 +15,7 @@ import { chatReadService } from './chat-read';
 import { chatWriteService } from './chat-write';
 import { contentService } from './content';
 import { copyService } from './copy';
+import { historyService } from './history';
 import { type OperationRunner, operationInvoker } from './invoke';
 import { memberService } from './members';
 import { messageActionService } from './message-actions';
@@ -28,6 +29,7 @@ import type {
 import { publicationService } from './publication';
 import { readService } from './read';
 import { sendService } from './send';
+import { speechService } from './speech';
 import { waitService } from './wait';
 
 /** Set by the check of keys for chosen chats. A caller cannot send it. */
@@ -67,6 +69,8 @@ export function telegramService(
     ...memberService(client),
     ...copyService(client, mutations.forwardMessages),
     ...publicationService(client),
+    ...historyService(client),
+    ...speechService(client),
     ...contentService(client),
     ...archiveService(client),
     eventsStatus: async () =>
@@ -152,7 +156,9 @@ export function telegramService(
     eventsFlush: on('eventsFlush'),
     sendFolder: on('sendFolder'),
     editFolder: on('editFolder'),
+    saveHistory: on('saveHistory'),
     downloadMedia: on('downloadMedia'),
+    transcribeMessages: on('transcribeMessages'),
     savePost: on('savePost'),
     syncMeta: on('syncMeta'),
     scrapeChannel: on('scrapeChannel'),

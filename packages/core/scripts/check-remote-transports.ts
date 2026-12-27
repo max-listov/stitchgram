@@ -318,3 +318,90 @@ for (const mode of ['SIGTERM', 'timeout', 'MCP'])
       await rm(dir, { recursive: true, force: true });
     }
   }, 15_000);
+
+test('the CLI, HTTP and MCP return the same message', async () => {
+  const contract = defineContract(
+    { prefix: '', scope: 'account' },
+    { getMessages: telegramContract.endpoints.getMessages },
+  );
+  const answer = telegramOutputs.getMessages.parse({
+    ok: true,
+    messages: [
+      {
+        id: 12,
+        date: '2026-05-31T07:00:00.000Z',
+        author: { id: '501', name: 'Nina', username: null, kind: 'person' },
+        topic: { id: 3, title: 'Plans' },
+        replyTo: {
+          messageId: 11,
+          author: { id: '502', name: 'Sam', username: 'sam_example', kind: 'person' },
+        },
+        forwardedFrom: { id: null, name: 'Hidden', username: null, kind: null },
+        action: null,
+        text: 'See you at ten',
+        hasMedia: false,
+        mediaType: null,
+        groupedId: null,
+        entities: [],
+        reactions: null,
+        observedAt: '2026-05-31T07:00:01.000Z',
+      },
+    ],
+  });
+  const secret = 'fixture-owner-secret';
+  const service = implement(contract, { getMessages: () => answer });
+  const surface = telegramSurface(service, secret, () => ({}));
+  const server = createServer({ hostname: '127.0.0.1', port: 0, ...surface.config });
+  const name = `test-${crypto.randomUUID()}`;
+  const profile = profileStore().write(name, {
+    url: server.url,
+    token: secret,
+    timeoutMs: 5000,
+  });
+  const post = async (path: string, body: object) =>
+    (
+      await fetch(new URL(path, server.url), {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          authorization: `Bearer ${secret}`,
+          'mcp-protocol-version': '2025-11-25',
+        },
+        body: JSON.stringify(body),
+      })
+    ).text();
+  try {
+    const input = { channel: 501, messageIds: [12] };
+    const child = Bun.spawn(
+      [
+        binary,
+        ...['getMessages', '--channel', '501', '--messageIds', '12'],
+        ...['--profile', name, '--json'],
+      ],
+      { stdout: 'pipe', stderr: 'pipe' },
+    );
+    const [stdout, stderr] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expect(stderr).toBe('');
+    expect(JSON.parse(stdout)).toEqual(answer);
+    expect(JSON.parse(await post('/getMessages', input))).toEqual(answer);
+    const called = await post('/mcp', {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'getMessages', arguments: input },
+    });
+    const { result } = z
+      .object({ result: z.object({ structuredContent: z.unknown() }) })
+      .parse(JSON.parse(called.replace(/^[\s\S]*?data: /, '')));
+    expect(result.structuredContent).toEqual(answer);
+  } finally {
+    await rm(profile, { force: true });
+    await server.shutdown({ gracePeriodMs: 500, forceTimeoutMs: 500 });
+    await surface.close();
+  }
+});

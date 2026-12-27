@@ -90,3 +90,5 @@ export {
   testRunnerContract,
   testStatus,
 } from './testing';
+export type { WindowPlace, WindowScreen, WindowShown } from './window';
+export { windowContract, windowPlace, windowScreen } from './window';

@@ -35,7 +35,7 @@ test('a release refuses an app that a working tree built', async () => {
     write(originOf({ release: true }).infoPlist);
     await refuseTreeBuild(work);
     write(originOf({}).infoPlist);
-    expect(refuseTreeBuild(work)).rejects.toThrow('built from a working tree');
+    await expect(refuseTreeBuild(work)).rejects.toThrow('built from a working tree');
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

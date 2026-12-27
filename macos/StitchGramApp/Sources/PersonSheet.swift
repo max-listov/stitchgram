@@ -6,7 +6,7 @@ struct NewPersonSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var person: Peer?
   @State private var note = ""
-  @State private var action = SheetAction()
+  @State private var action = StitchWork()
 
   init(store: ServiceStore, account: String, person: Peer? = nil) {
     self.store = store
@@ -39,7 +39,7 @@ struct NewPersonSheet: View {
       Button("Allow…") {
         action.run({ try await store.add(person, note: NoteField.clean(note), to: account) }, then: { dismiss() })
       }
-      .keyboardShortcut(.defaultAction).disabled(action.working)
+      .keyboardShortcut(.defaultAction).disabled(action.isRunning)
     }
   }
 }
@@ -51,7 +51,7 @@ struct NoteSheet: View {
   let account: String
   @Environment(\.dismiss) private var dismiss
   @State private var note: String
-  @State private var action = SheetAction()
+  @State private var action = StitchWork()
 
   init(store: ServiceStore, person: Person, account: String) {
     self.store = store
@@ -69,7 +69,7 @@ struct NoteSheet: View {
       Spacer()
       Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
       Button("Save") { action.run({ try await store.setNote(NoteField.clean(note), for: person, of: account) }, then: { dismiss() }) }
-        .keyboardShortcut(.defaultAction).disabled(action.working || NoteField.clean(note) == person.note)
+        .keyboardShortcut(.defaultAction).disabled(action.isRunning || NoteField.clean(note) == person.note)
     }
   }
 }

@@ -1,47 +1,18 @@
 import { existsSync } from 'node:fs';
 import { AppError } from 'stitchkit/contract';
-import {
-  enableStartAtBoot,
-  installLinuxService,
-  restartLinuxService,
-  statusLinuxService,
-  stopLinuxService,
-  uninstallLinuxService,
-} from '../linux/systemd';
+import { linuxServiceManager } from '../linux/systemd';
 import { macServiceManager } from '../macos/launchd';
+import type { ServiceManager } from './managed';
 
-/** The background service of this computer, whichever system starts it. */
-export interface ServiceManager {
-  /** Installs, repairs or starts. A healthy current service stays as it is. */
-  install(options?: {
-    force?: boolean;
-    identity?: string;
-  }): Promise<{ action: 'installed' | 'updated' | 'unchanged' }>;
-  restart(): Promise<object>;
-  stop(): Promise<object>;
-  status(): Promise<{ installed: boolean; running: boolean; startsAtBoot: boolean }>;
-  uninstall(options?: { removeApp?: boolean }): Promise<object>;
-}
-
-const managers: Partial<Record<NodeJS.Platform, ServiceManager>> = {
-  darwin: macServiceManager(),
-  linux: {
-    async install() {
-      const result = await installLinuxService();
-      await enableStartAtBoot();
-      return result;
-    },
-    restart: () => restartLinuxService(),
-    stop: () => stopLinuxService(),
-    status: () => statusLinuxService(),
-    uninstall: () => uninstallLinuxService(),
-  },
+const managers: Partial<Record<NodeJS.Platform, () => ServiceManager>> = {
+  darwin: macServiceManager,
+  linux: linuxServiceManager,
 };
 
 /** Null where no supported system starts services, for example in a container without systemd. */
 export function findServiceManager(): ServiceManager | null {
   if (process.platform === 'linux' && !existsSync('/run/systemd/system')) return null;
-  return managers[process.platform] ?? null;
+  return managers[process.platform]?.() ?? null;
 }
 
 export function serviceManager(): ServiceManager {

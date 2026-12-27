@@ -14,7 +14,7 @@ import { Api, TelegramClient } from 'teleproto';
 import { RPCError } from 'teleproto/errors';
 import { StringSession } from 'teleproto/sessions';
 import { accountSessions, type SessionStore } from '../core/session';
-import type { ServiceManager } from '../host/manager';
+import type { ServiceManager } from '../host/managed';
 import { managedOperatorKey } from '../server/operator-key';
 import { endSession } from './end-session';
 import type { Installation } from './setup';
@@ -55,8 +55,11 @@ function installation(
     },
     restart: note('restart', {}),
     stop: note('stop', { running: false }),
-    uninstall: note('uninstall', { installed: false, running: false }),
-    status: async () => ({ ...state, startsAtBoot: true }),
+    async uninstall() {
+      await note('uninstall', { installed: false, running: false })();
+      return { serviceRemoved: true };
+    },
+    status: async () => ({ ...state, startsAtBoot: true, unfinished: false }),
   };
   const silent = {
     keys: () => Promise.reject(new Error('asked')),

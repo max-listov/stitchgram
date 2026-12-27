@@ -3,7 +3,7 @@ title: macOS app
 description: The optional menu bar app, its installation, and its boundary with the service.
 status: active
 created: 2026-12-22 12:05 +04:00
-updated: 2026-12-23 09:25 +04:00
+updated: 2026-12-26 18:15 +04:00
 type: architecture
 ---
 
@@ -23,7 +23,7 @@ stitchgram app status
 stitchgram app uninstall          # the service, profiles and journal stay
 ```
 
-From a checkout, `bun run app:install` builds and installs in one step, and `bun run build:cli -- --with-app` builds a program with the app inside. Both need Swift and a Developer ID identity. An app that a checkout built has [the DEV icon](../brand/app-icon-dev.png), and Service shows DEV next to its version. The app of the service, StitchGram Service, has the same icon. Only a release has [the ordinary icon](../brand/app-icon.png). The app goes to `~/Applications/StitchGram.app` and needs macOS 14 or later on Apple silicon. The installer accepts only an app with the developer signature of the program that installs it, and checks this before the running version quits. It refuses to replace another product at that path.
+From a checkout, `bun run app:install` builds and installs in one step, and `bun run service:install` installs a program with the app inside. Both need Swift and a Developer ID identity. An app that a checkout built has [the DEV icon](../brand/app-icon-dev.png), and Service shows DEV next to its version. The app of the service, StitchGram Service, has the same icon. Only a release has [the ordinary icon](../brand/app-icon.png). The app goes to `~/Applications/StitchGram.app` and needs macOS 14 or later on Apple silicon. The installer accepts only an app with the developer signature of the program that installs it, and checks this before the running version quits. It refuses to replace another product at that path.
 
 **An update keeps the app as it was.** An app that runs without a window comes back in the menu bar only.
 
@@ -37,13 +37,27 @@ On a new Mac the app opens the sign-in window by itself: the two values from Tel
 
 The app draws the questions and nothing more. It starts the StitchGram program with `setup --screen app` or `login --screen app` and exchanges [JSON lines](../../packages/core/src/operator/conversation.ts) with it over standard input and output. The program talks to Telegram, and the app stores no answer. When the window closes, the sign-in ends and a paused service starts again.
 
-The app starts the program that installed the service, because every installation has its own configuration. The service's launchd file names it in `STITCHGRAM_PROGRAM`, so a service from a checkout signs in from the app too. A service that an older version set up does not have this name. Run the installer again, or `bun run service:install` in the checkout.
+The app starts the program that runs as the service. The service's launchd file names it in `STITCHGRAM_PROGRAM`. A service that an older version set up does not have this name. Run the installer again, or `bun run service:install` in the checkout.
 
 ## Panel
 
 The header has the account's name, username and ID. A click on the username or the ID copies it. The connection state on the right opens Service. The three numbers are for the last 24 hours.
 
 **Clear** empties the Recent list and removes the orange colour of the problem count. It deletes nothing: Activity keeps every record. New calls appear in the list again, and a call that was running during Clear still shows its result. Each connection has its own Clear.
+
+## Show a place
+
+`stitchgram show` opens a place in the window, so an agent can show it to you:
+
+```sh
+stitchgram show                                  # where the window is and what it shows
+stitchgram show access --item Nina --front       # a waiting write, by its chat or ID
+stitchgram show activity --item 1042             # a record by its number
+stitchgram show activity --item "Release agent"  # the records of one caller
+stitchgram show service
+```
+
+The window opens behind the others. With `--front` it comes before them, and the keyboard stays where it is. An app that is closed starts by itself. The answer is what the window really shows. A name that fits nothing or several things opens nothing and lists what there is. While you fill in a sheet, nothing changes. The command needs the operator key.
 
 ## Close and quit
 
@@ -55,7 +69,7 @@ The service continues to run in both cases.
 
 ## Manage access
 
-**Waiting for you.** When a [chat key](chat-keys.md#approve-a-write) must ask before it writes, its requests come first in Access. Each one shows the chat, the key, the full text and the messages it touches. Allow asks for Touch ID or the Mac password and sends the write once. Deny drops it without a question. If you cancel, the request keeps waiting. The panel, the menu bar item and the sidebar show the number of waiting writes. The panel and the sidebar also have a button that opens the requests. The app decides only for the service on the same Mac.
+**Waiting for you.** When a [chat key](chat-keys.md#approve-a-write) must ask before it writes, its requests come first in Access. Each one shows the chat, the key, the full text and the messages it touches. Allow asks for Touch ID or the Mac password and sends the write once. Deny drops it without a question. If you cancel, the request keeps waiting. The panel, the menu bar item and the sidebar show the number of waiting writes. The panel and the sidebar also have a button that opens the requests. The app decides only for the service on the same Mac. A program that shows the conversation, such as StitchMux, can have Allow and Deny next to the request. The app then [asks for the owner](activity-journal.md#steps-for-a-program-that-shows-the-conversation) without opening its window.
 
 **Chat keys.** The plus button next to Access to chats creates a [key for chosen chats](chat-keys.md): its name, chats, writing, end and limits. Configure changes them without a new key. The app asks for Touch ID or the Mac password when a key gets more freedom to write without asking: a new key or a changed one with writing **Allowed**, and more chats, time or writes for such a key. Everything else needs no confirmation.
 
@@ -69,7 +83,7 @@ The operator key alone cannot change this list, because every agent can hold it.
 - the process at the other end of the connection runs `~/Applications/StitchGram.app`;
 - its signature is intact, and it has the Developer ID of the team that signed the service.
 
-The [service checks this](../../packages/core/src/access/owner-app.ts) with the system's process table and `codesign`. The caller's own description does not count. An installed program compares the app with its own signature. A service from a checkout runs Bun, so it uses the signature of `StitchGram Service.app`. If you build from source, sign both with your own team. A service without a Developer ID signature refuses and says why. The three operations are not in the CLI, MCP or SDK. Each attempt is in the journal. For a service on another computer, the app shows the list and cannot change it.
+The [service checks this](../../packages/core/src/access/owner-app.ts) with the system's process table and `codesign`. The caller's own description does not count. The program compares the app with its own signature. If you build from source, sign both with your own team. A service without a Developer ID signature refuses and says why. The three operations are not in the CLI, MCP or SDK. Each attempt is in the journal. For a service on another computer, the app shows the list and cannot change it.
 
 This stops a request through the service. A program that runs as the same user can still edit the private `watch.json` directly. Protect that account.
 
@@ -99,7 +113,7 @@ These controls appear for the service that launchd runs on this Mac. The app run
 | Port | Moves the service. If it does not start on the new port, the previous one comes back |
 | Uninstall StitchGram… | Removes the service, the app and the program. By default every account signs out first |
 
-Everything except the first row asks for Touch ID or the Mac password before it changes something. A service from a checkout has no install and uninstall buttons: Git updates it, and `bun run service:uninstall` removes it.
+Everything except the first row asks for Touch ID or the Mac password before it changes something. A program that a checkout built has the same buttons, and an update replaces it with the release.
 
 Two settings stay in files, because each one opens your messages to something outside the app: [forwarding of incoming messages](durable-events.md) and [listening on the network](../guide/service.md#manage-the-service).
 
@@ -122,7 +136,7 @@ A record links to all activity of its caller, to all activity in its chat, and t
 - The app reads the [profiles](../guide/service.md#profiles), and the StitchGram program writes them. The app skips bot keys and keys for chosen chats, because they cannot open the journal. A profile for a service on another computer works the same way.
 - It uses the public operator interface: the live journal feed, history pages, the access list, chat search, profile photos, keys, decisions about waiting writes and the people list. It cannot write a message of its own.
 - Photos come from the service. The app makes no Telegram requests and keeps photos only in memory. A peer without a photo shows its first letter.
-- A caller that names its agent runtime has the mark of Claude, Codex, OpenCode, Gemini, Cursor or Antigravity. The [build](../../packages/core/src/macos/app/agent-icons.ts) draws the marks from `@lobehub/icons-static-svg` and puts them in the app. Another runtime is shown by its name.
+- A caller that names its agent runtime has the mark of Claude, Codex, OpenCode, Gemini, Cursor or Antigravity. The [build](../../packages/core/src/macos/app/agent-marks.ts) draws the marks from `@lobehub/icons-static-svg` and puts them in the app. Another runtime is shown by its name.
 - The controls of the service appear only for the one that launchd runs on the same Mac. A loopback address that leads to another computer does not show them.
 
 ## Source
@@ -132,8 +146,20 @@ The app is [Swift](../../macos/StitchGramApp/Sources) on AppKit and SwiftUI, wit
 ```sh
 bun run app:check     # app logic and its requests to the fixture service
 bun run app:dev       # a separate development app with invented data, -- --sign-in for the sign-in
+bun run app:live      # the installed app shows every edit, -- --once brings it up to date once
 ```
 
-Both use a [fixture service](../../packages/core/scripts/fixture-service.ts) and a [fixture program](../../packages/core/scripts/fixture-program.ts). They never touch the account or saved profiles.
+The first two use a [fixture service](../../packages/core/scripts/fixture-service.ts) and a [fixture program](../../packages/core/scripts/fixture-program.ts). They never touch the account or saved profiles.
 
 The views of the window and the panel exist only while they are open. The history goes with the window. The panel and the window share one connection. When the service stops, the app keeps the last list, shows the state and reconnects.
+
+### Edits in the installed app
+
+`app:live` keeps the installed app the same as the checkout, and the app does not restart for an edit. It works with your real account. Its program is then only a host from `stitchkit-macos`, and the app is a library in it. A saved Swift file is compiled together with what depends on it. The host loads the new library beside the old one, and the new build takes over.
+
+- **The new build is ready before it is seen.** It connects to the service and loads the journal first. Then it takes the window, the place in the menu bar, the page, the filter, the search, the selected record and the place in the list ([Handover.swift](../../macos/StitchGramApp/Live/Handover.swift)). Only plain values and objects of macOS go across, because the two builds share no type.
+- **It waits for you.** The window does not change while you type or hold a button, or while a sheet, the menu bar panel, the sign-in or the question for Touch ID is open.
+- **A build that fails changes nothing.** The command shows the reason, and the app goes on with the build before.
+- **The signature stays.** The hardened runtime is on, and macOS loads only a library that the developer of the app has signed.
+
+The first start replaces the installed app and restarts it once, behind the other windows. What lives only in a view, such as an open menu, starts anew. The command watches only while it runs. `bun run app:install` and an update put the ordinary build back. No other build contains the files in `Live`.

@@ -3,13 +3,19 @@ title: First requests
 description: Read and search a chat, check a destination before writing, save files and choose an interface.
 status: active
 created: 2026-12-22 17:11 +04:00
-updated: 2026-12-22 17:11 +04:00
+updated: 2026-12-26 17:35 +04:00
 type: guide
 ---
 
 # First requests
 
-Set `PEER` to a channel or chat ID or username visible to the account. Use an operator profile for these reads. Choose a field projection to avoid printing full message text.
+Start with the [chat that you need](../architecture/account-operations.md#find-a-chat). The chats of the account come first, also when the name is typed in the other alphabet or with a mistake.
+
+```sh
+stitchgram findChats --profile local --query "harbour" --table id,title,known,exact
+```
+
+Set `PEER` to its ID or username. Use an operator profile for these reads. Choose a field projection to avoid printing full message text.
 
 ```sh
 stitchgram iterMessages --help
@@ -17,13 +23,19 @@ stitchgram iterMessages --profile local --channel "$PEER" --limit 20 --table id,
 stitchgram iterMessages --profile local --channel "$PEER" --limit 20 --count-by hasMedia
 ```
 
-To search a conversation, set `QUERY` to the text to find. JSON output includes full messages. For the next older page, pass the returned `nextOffsetId` as `--offsetId`.
+Each message names its [author, topic and the message that it answers](../architecture/account-operations.md#what-a-message-says).
+
+To search a conversation, set `QUERY` to the text to find. JSON output includes full messages. For the next older page, pass the returned `nextOffsetId` as `--offsetId` until it is `null`.
 
 ```sh
 stitchgram iterMessages --profile local --channel "$PEER" --search "$QUERY" --limit 20 --json
 ```
 
+To read a whole period in one call, use [`saveHistory`](../architecture/account-operations.md#save-a-whole-period).
+
 `unreadDialogs` defaults to personal chats. Pass `--personalOnly false` to include groups and channels. The `kind` field distinguishes `private`, `group` and `channel`. The separate `markRead` command changes the account's read state.
+
+Without `--profile`, the CLI takes the default profile, then the one named `local`, then the only one. An agent must name the profile of an operator key, because that key opens the whole account.
 
 ## Before writing
 

@@ -1,42 +1,38 @@
 import { homedir } from 'node:os';
-import { join } from 'node:path';
 import type { LaunchdJobInspection } from 'stitchkit/service-host';
 import type {
   SubtreeResponsibilityVerification,
   VerifiedBundleSignature,
 } from 'stitchkit/service-host/macos';
-import { repositoryRoot } from '../core/paths';
-import { serverEntry, servicePort } from '../host/service';
+import { servicePort } from '../host/service';
 import { defaultBundlePaths, STITCHGRAM_APP } from './bundle';
-import { LEGACY_DEVKIT_LABEL } from './launchd';
 
 export interface ExpectedMacServiceOwner {
   label: string;
   btmIdentifier: string;
-  legacyBtmIdentifier: string;
   bundleId: string;
   btmParentId: string;
   appPath: string;
   launcherPath: string;
+  /** The program under the name that the list of processes shows. */
+  servicePath: string;
   workingDirectory: string;
-  serverEntry: string;
   host: string;
   port: number;
   minStopTimeoutMs: number;
 }
 
 export function defaultExpectedOwner(home = homedir()): ExpectedMacServiceOwner {
-  const { appPath, launcherPath } = defaultBundlePaths(home);
+  const { appPath, launcherPath, servicePath } = defaultBundlePaths(home);
   return {
     label: STITCHGRAM_APP.label,
     btmIdentifier: `8.${STITCHGRAM_APP.label}`,
-    legacyBtmIdentifier: `8.${LEGACY_DEVKIT_LABEL}`,
     bundleId: STITCHGRAM_APP.bundleId,
     btmParentId: `2.${STITCHGRAM_APP.bundleId}`,
     appPath,
     launcherPath,
-    workingDirectory: join(repositoryRoot, 'packages', 'core'),
-    serverEntry: serverEntry,
+    servicePath,
+    workingDirectory: '/',
     host: '127.0.0.1',
     port: servicePort(),
     minStopTimeoutMs: 25_000,
@@ -69,8 +65,6 @@ export interface ServiceOwnerSnapshot {
     ExitTimeOut?: number;
     mode?: string;
   } | null;
-  legacyDevkitPlistPresent: boolean;
-  legacyDevkitLaunchdLoaded: boolean;
   bundle: {
     signature: VerifiedBundleSignature | null;
     signatureError: string | null;
@@ -90,12 +84,14 @@ export interface ServiceOwnerSnapshot {
     listeners: Array<{ pid: number; command: string | null; address: string | null }>;
     serverPids: number[];
     sqlitePids: number[];
+    /** Every process under launchd's one that is not one of ours, for example Bun. */
+    strangers: string[];
     mainPpid: number | null;
     listenerPpid: number | null;
     subtree: SubtreeResponsibilityVerification | null;
   };
   /** Null when nobody asked for it: macOS wants an administrator password to read the login items. */
-  loginItems: { entries: BtmEntry[]; legacyEntries: BtmEntry[] } | null;
+  loginItems: BtmEntry[] | null;
   httpCli: {
     origin: string;
     profileUrl: string | null;
@@ -187,7 +183,9 @@ export function evaluateServiceOwner(
         isInterpreterPath(first) ? 'plist-direct-interpreter' : 'plist-launcher-mismatch',
       );
     }
-    if (args.length !== 1) failures.push('plist-unexpected-extra-args');
+    if (args[1] !== expected.servicePath) failures.push('plist-program-mismatch');
+    if (args.length !== 3 || args[2] !== 'serve')
+      failures.push('plist-arguments-mismatch');
     if (!assoc.includes(expected.bundleId))
       failures.push('plist-missing-associated-bundle');
     if (plist.WorkingDirectory !== expected.workingDirectory)
@@ -200,8 +198,6 @@ export function evaluateServiceOwner(
     }
     if (plist.mode && plist.mode !== '600') failures.push('plist-mode-not-600');
   }
-  if (snapshot.legacyDevkitPlistPresent) failures.push('legacy-devkit-plist-present');
-  if (snapshot.legacyDevkitLaunchdLoaded) failures.push('legacy-devkit-launchd-loaded');
   const plistPassed = failures.length === plistStart;
 
   // 2. Bundle signature (via StitchKit verifySignedBundle), icon & Spotlight uniqueness
@@ -276,10 +272,13 @@ export function evaluateServiceOwner(
     failures.push('sqlite-owner-mismatch');
   }
   if (listener) {
+    if (proc.serverPids[0] !== listener.pid) failures.push('listener-is-not-the-service');
     if (listener.pid === mainPid)
       failures.push('listener-running-directly-without-launcher');
     if (proc.listenerPpid !== mainPid) failures.push('listener-ppid-not-launcher');
   }
+
+  if (proc.strangers.length > 0) failures.push('process-with-another-name');
 
   const subtree = proc.subtree;
   const listenerInspection = listener
@@ -310,8 +309,8 @@ export function evaluateServiceOwner(
 
   // 4. BTM attribution
   const btmStart = failures.length;
-  const loginItems = snapshot.loginItems ?? { entries: [], legacyEntries: [] };
-  const enabled = loginItems.entries.filter((entry) => entry.enabled);
+  const loginItems = snapshot.loginItems ?? [];
+  const enabled = loginItems.filter((entry) => entry.enabled);
   const signedMatches = enabled.filter(
     (entry) =>
       entry.normalizedExecutablePath === expected.launcherPath &&
@@ -324,13 +323,9 @@ export function evaluateServiceOwner(
       entry.developerName === 'Jarred Sumner' ||
       entry.parentIdentifier === 'Jarred Sumner',
   );
-  const legacyActive = loginItems.legacyEntries.filter(
-    (entry) => entry.enabled && (entry.generation === null || entry.generation > 0),
-  );
   if (snapshot.loginItems && signedMatches.length !== 1)
     failures.push('btm-signed-entry-missing');
   if (interpreterMatches.length > 0) failures.push('btm-interpreter-entry-active');
-  if (legacyActive.length > 0) failures.push('btm-legacy-devkit-entry-active');
   const btmPassed = failures.length === btmStart;
 
   // 5. HTTP & CLI
@@ -359,8 +354,6 @@ export function evaluateServiceOwner(
         associatedBundleIdentifiers: plist?.AssociatedBundleIdentifiers ?? [],
         exitTimeOutSec: plist?.ExitTimeOut ?? null,
         mode: plist?.mode ?? null,
-        legacyDevkitPlistPresent: snapshot.legacyDevkitPlistPresent,
-        legacyDevkitLaunchdLoaded: snapshot.legacyDevkitLaunchdLoaded,
       },
       bundle: { passed: bundlePassed, ...(bundle ?? {}) },
       process: {
@@ -379,13 +372,11 @@ export function evaluateServiceOwner(
       btm: {
         checked: snapshot.loginItems !== null,
         passed: snapshot.loginItems ? btmPassed : null,
-        totalMatches: loginItems.entries.length,
+        totalMatches: loginItems.length,
         enabledMatches: enabled.length,
         signedMatches: signedMatches.length,
         interpreterMatches: interpreterMatches.length,
-        legacyActiveMatches: legacyActive.length,
-        legacyTombstoneMatches: loginItems.legacyEntries.length - legacyActive.length,
-        entries: loginItems.entries,
+        entries: loginItems,
       },
       httpCli: { passed: httpPassed, ...(httpCli ?? {}) },
     },

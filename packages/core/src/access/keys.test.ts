@@ -2,7 +2,13 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chatKeyOperations, telegramContract } from '@stitchgram/shared';
+import {
+  approval,
+  chatKeyOperations,
+  clientOriginHeader,
+  encodeClientOrigin,
+  telegramContract,
+} from '@stitchgram/shared';
 import { createStitchGramKeyClient, StitchGramError } from '@stitchgram/shared/sdk';
 import bigInt from 'big-integer';
 import { Api } from 'teleproto';
@@ -10,12 +16,18 @@ import { z } from 'zod';
 import { profileStore } from '../cli/profile';
 import { environment } from '../env';
 import { twoAccounts } from '../testing/fixture-accounts';
-import { fixture, inChannel, textMessage, withFriend } from '../testing/fixture-client';
+import {
+  dialogOf,
+  fixture,
+  inChannel,
+  textMessage,
+  withFriend,
+} from '../testing/fixture-client';
 import { keyRules } from './key-rules';
 import { ChatKeyStore } from './key-store';
+import { heardDecision } from './keys';
 
 const app = { 'x-fixture-app': 'yes' };
-const settings = new Api.PeerNotifySettings({});
 /** The library sends plain numbers here, although the type says objects. */
 const asks = (ids: readonly unknown[], id: number) =>
   ids.some(
@@ -55,24 +67,12 @@ const telegram = (request: Api.AnyRequest) => {
       users: [],
     });
   if (request instanceof Api.messages.GetDialogs) {
-    const dialog = (peer: Api.TypePeer, topMessage: number) =>
-      new Api.Dialog({
-        peer,
-        topMessage,
-        readInboxMaxId: 0,
-        readOutboxMaxId: 0,
-        unreadCount: 1,
-        unreadMentionsCount: 0,
-        unreadReactionsCount: 0,
-        unreadPollVotesCount: 0,
-        notifySettings: settings,
-      });
     return new Api.messages.Dialogs({
       dialogs: [
-        dialog(new Api.PeerUser({ userId: fixture.stranger.id }), 12),
-        dialog(new Api.PeerUser({ userId: codes.id }), 13),
-        dialog(withFriend, 11),
-        dialog(inChannel, 21),
+        dialogOf(new Api.PeerUser({ userId: fixture.stranger.id }), 12, 1),
+        dialogOf(new Api.PeerUser({ userId: codes.id }), 13, 1),
+        dialogOf(withFriend, 11, 1),
+        dialogOf(inChannel, 21, 1),
       ],
       messages: [
         textMessage(12, new Api.PeerUser({ userId: fixture.stranger.id })),
@@ -224,6 +224,29 @@ test('lists name only the chats of the key, also behind other chats', async () =
   expect(everything.text).toContain('Sam');
 });
 
+test('a waiting write shows the owner its purpose and belongs to the conversation that asked', async () => {
+  await using held = await withKey({ writing: 'ask' });
+  const purpose = 'Confirm the meeting';
+  const answer = await held.as(
+    '/sendMessage',
+    { ...hello, purpose },
+    {
+      [clientOriginHeader]: encodeClientOrigin({
+        app: 'stitchgram',
+        via: 'cli',
+        conversation: 'talk',
+      }),
+    },
+  );
+  expect(codeOf(answer)).toBe('APPROVAL_REQUIRED');
+  expect(held.last()).toMatchObject({ purpose, code: 'APPROVAL_REQUIRED' });
+  const [waiting] = z
+    .array(approval)
+    .parse(JSON.parse((await held.send('/keys/approvals', {})).text));
+  expect(waiting).toMatchObject({ conversation: 'talk' });
+  expect(waiting?.fields).toContainEqual({ name: 'purpose', value: purpose });
+});
+
 test('a forward takes messages only from the chats of the key', async () => {
   await using held = await withKey({ writing: 'allow' });
   const forward = (from: string) =>
@@ -304,6 +327,13 @@ test('operations and fields that lead outside the chats are closed', async () =>
   for (const [path, body] of [
     ['/searchGlobal', { query: 'code' }],
     ['/listContacts', {}],
+    ['/findChats', { query: 'nina' }],
+    [
+      '/saveHistory',
+      { channel: 501, since: '2026-01-01T00:00:00Z', file: '/fixture/history.json' },
+    ],
+    ['/transcribeMessages', { channel: 501, messageIds: [11] }],
+    ['/downloadMedia', { channel: 501, messageIds: [11], dir: '/fixture' }],
     ['/readApi', { method: 'help.getConfig', params: {} }],
     [
       '/callApi',
@@ -389,6 +419,37 @@ test('an ended key and a spent limit are refused by name', async () => {
   ).toBe(401);
 });
 
+test('a decision that the service has heard itself is made and names the program that brought it', async () => {
+  await using held = await withKey({ writing: 'ask' });
+  const by = { pid: 77, command: 'stitchmux', cwd: null };
+  const [first, second] = [await asked(held), await asked(held)];
+  // The same words in a request are not enough on a Mac: they do not come from the app.
+  if (process.platform === 'darwin')
+    expect(codeOf(await held.send('/keys/decide', { id: first, allow: true }))).toBe(
+      'OWNER_APP_REQUIRED',
+    );
+  await held.decide(heardDecision({ id: first, allow: true }, by));
+  await held.decide(heardDecision({ id: second, allow: false }, by));
+  expect(held.effects()).toHaveLength(1);
+  expect([first, second].map((id) => held.keyStore.decision(id)?.state)).toEqual([
+    'succeeded',
+    'denied',
+  ]);
+  const { entries } = held.store.list({
+    limit: 10,
+    caller: 'stitchmux',
+    changesOnly: false,
+    problemsOnly: false,
+  });
+  expect(entries).toHaveLength(2);
+  for (const entry of entries)
+    expect(entry).toMatchObject({
+      operation: 'decide',
+      outcome: 'succeeded',
+      process: by,
+    });
+});
+
 test('an allowed write is sent once with the content that the owner saw', async () => {
   await using held = await withKey({ writing: 'ask' });
   const id = await asked(held);
@@ -424,7 +485,16 @@ test('an allowed write is sent once with the content that the owner saw', async 
     entries.find(
       (entry) => entry.operation === 'sendMessage' && entry.outcome === 'succeeded',
     ),
-  ).toMatchObject({ principal: 'key', key: { name: 'Support' } });
+  ).toMatchObject({
+    principal: 'key',
+    key: { name: 'Support' },
+    // The account has no dialog with this person. The name comes from the key.
+    targetTitle: 'Nina Example',
+  });
+  // The caller waited for the decision, and that alone is no event.
+  const recorded = entries.map(({ operation }) => operation);
+  expect(recorded).toContain('decide');
+  expect(recorded).not.toContain('approval');
   expect(
     held.store
       .list({ limit: 10, changesOnly: false, problemsOnly: true })
@@ -447,6 +517,36 @@ test("only the owner's app decides on a Mac, and a refused write is never sent",
     code: 'OWNER_DENIED',
     result: null,
   });
+  expect(held.effects()).toHaveLength(0);
+});
+
+test('the holder takes back its own waiting write, and nobody can send it after that', async () => {
+  await using held = await withKey({ writing: 'ask' });
+  const id = await asked(held);
+  const other = issued.parse(
+    JSON.parse(
+      (await held.send('/keys/issue', { name: 'Other', chats: ['@nina_example'] })).text,
+    ),
+  );
+  const foreign = await held.send(
+    '/key/withdraw',
+    { id },
+    { authorization: `Bearer ${other.token}` },
+  );
+  expect([foreign.status, codeOf(foreign)]).toEqual([404, 'APPROVAL_NOT_FOUND']);
+  expect(held.keyStore.waiting()).toBe(1);
+
+  expect((await held.as('/key/withdraw', { id })).status).toBe(200);
+  expect(held.keyStore.waiting()).toBe(0);
+  expect(JSON.stringify(held.keyStore.approvals(true))).not.toContain('Hello');
+  expect(JSON.parse((await held.as('/key/approval', { id })).text)).toMatchObject({
+    state: 'withdrawn',
+    code: 'WITHDRAWN',
+    result: null,
+  });
+  const late = await held.send('/keys/decide', { id, allow: true }, app);
+  expect([late.status, codeOf(late)]).toEqual([409, 'APPROVAL_CLOSED']);
+  expect(codeOf(await held.as('/key/withdraw', { id }))).toBe('APPROVAL_CLOSED');
   expect(held.effects()).toHaveLength(0);
 });
 
@@ -621,6 +721,7 @@ test('the content of an ended request is in no file of the store', () => {
         input: { message: secret },
         fields: [{ name: 'message', value: secret }],
         messages: [],
+        conversation: null,
       }).id;
     const ends: [string, (id: string) => void][] = [
       ['denied', (id) => store.decide(id, false)],
@@ -745,6 +846,7 @@ test('a write that a stopped service had started stays unknown and is not sent a
     input: { message: 'Hello' },
     fields: [],
     messages: [],
+    conversation: null,
   });
   first.decide(id, true);
   first.close();
@@ -820,7 +922,7 @@ test('the answer has no phone numbers or file access data', async () => {
   );
   const read = await accounts.send(
     '/getMessages',
-    { channel: 501, messageIds: [11] },
+    { channel: 501, messageIds: [11], raw: true },
     { authorization: `Bearer ${token}` },
   );
   expect([
@@ -829,7 +931,8 @@ test('the answer has no phone numbers or file access data', async () => {
     read.text.includes('accessHash'),
   ]).toEqual([200, false, false]);
   expect(
-    (await accounts.send('/getMessages', { channel: 501, messageIds: [11] })).text,
+    (await accounts.send('/getMessages', { channel: 501, messageIds: [11], raw: true }))
+      .text,
   ).toContain('15550123');
 });
 

@@ -94,7 +94,7 @@ Then ask:
 
 | Part | What you get |
 | --- | --- |
-| [Account operations](docs/architecture/account-operations.md) | 52 operations: read, search, send, files, polls, groups and channels |
+| [Account operations](docs/architecture/account-operations.md) | 54 operations: read, search, send, files, polls, groups and channels |
 | [Keys for chosen chats](docs/architecture/chat-keys.md) | Limits, an end date, and your approval for writes where you want it |
 | [Bot tests](docs/architecture/scoped-testing.md) | A key for one bot: press [buttons](docs/architecture/message-buttons.md), send files, check answers |
 | [Channel archives](docs/architecture/channel-archive.md) | Original files with checksums, earlier versions of edited messages, marks for deleted ones |

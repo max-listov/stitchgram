@@ -4,6 +4,10 @@ typealias Entry = API.ActivityEntry
 typealias Overview = API.ActivityOverview
 typealias Outcome = API.Outcome
 
+extension Entry: StitchRecord {
+  nonisolated var isRunning: Bool { outcome == .running }
+}
+
 extension Outcome {
   var isProblem: Bool { self == .refused || self == .failed || self == .unknown }
   var title: String {
@@ -79,6 +83,8 @@ struct Verb {
     "listTopics": Verb("Listed topics", "List topics", "number"),
     "readApi": Verb("Read from Telegram API", "Read from Telegram API", "terminal"),
     "getButtons": Verb("Read buttons", "Read buttons", "rectangle.grid.1x2"),
+    "saveHistory": Verb("Saved history", "Save history", "tray.and.arrow.down.fill"),
+    "transcribeMessages": Verb("Transcribed messages", "Transcribe messages", "waveform"),
     "downloadMedia": Verb("Downloaded media", "Download media", "arrow.down.circle.fill"),
     "downloadProfilePhoto": Verb("Downloaded profile photo", "Download profile photo", "person.crop.circle"),
     "archiveChannel": Verb("Archived channel", "Archive channel", "archivebox.fill"),
@@ -102,6 +108,7 @@ struct Verb {
     "keys.list": Verb("Listed keys for chats", "List keys for chats", "key"),
     "keys.approvals": Verb("Listed waiting writes", "List waiting writes", "hand.raised"),
     "key.status": Verb("Checked own access", "Check own access", "key"),
+    "key.withdraw": Verb("Took back a waiting write", "Take back a waiting write", "arrow.uturn.backward"),
     "key.approval": Verb("Waited for your decision", "Wait for your decision", "hourglass"),
     "recipients.add": Verb("Allowed direct messages", "Allow direct messages", "person.badge.plus"),
     "recipients.note": Verb("Changed a note", "Change a note", "square.and.pencil"),

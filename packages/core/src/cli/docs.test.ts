@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { instructions } from '../core/instructions';
 import { repositoryRoot } from '../core/paths';
 
 interface Example {
@@ -41,7 +42,9 @@ function examples(): Example[] {
   });
 }
 async function help(command: string) {
-  const words = command.startsWith('service ') ? ['service'] : command.split(' ');
+  const words = command.startsWith('service ')
+    ? ['service']
+    : command.split(' ').filter(Boolean);
   const child = Bun.spawn(
     [process.execPath, join(import.meta.dir, 'index.ts'), ...words, '--help'],
     { stdout: 'pipe', stderr: 'pipe' },
@@ -52,6 +55,10 @@ async function help(command: string) {
   ]);
   return { text, code };
 }
+
+test('the help says how to work with StitchGram, as MCP does', async () => {
+  expect((await help('')).text).toContain(instructions);
+});
 
 test('every command and option in the documents exists', async () => {
   const found = examples();

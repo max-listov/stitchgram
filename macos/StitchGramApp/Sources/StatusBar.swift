@@ -6,14 +6,14 @@ final class StatusBar: NSObject {
   private let store: ServiceStore
   private let open: (Section?, Int64?) -> Void
   private let quitItems: () -> [NSMenuItem]
-  private var item: StitchMenuBarItem?
+  private(set) var item: StitchMenuBarItem?
 
-  init(store: ServiceStore, open: @escaping (Section?, Int64?) -> Void, quitItems: @escaping () -> [NSMenuItem]) {
+  init(store: ServiceStore, in given: NSStatusItem? = nil, open: @escaping (Section?, Int64?) -> Void, quitItems: @escaping () -> [NSMenuItem]) {
     self.store = store
     self.open = open
     self.quitItems = quitItems
     super.init()
-    item = StitchMenuBarItem(name: AppIdentity.name, panel: .init(width: PanelView.width, fadeIn: 0.12)) { [weak self] in
+    item = StitchMenuBarItem(name: AppIdentity.name, panel: .init(width: PanelView.width, fadeIn: 0.12), in: given) { [weak self] in
       PanelView(store: store, open: { section, entry in
         self?.item?.dismiss()
         self?.open(section, entry)
@@ -26,6 +26,12 @@ final class StatusBar: NSObject {
     item?.button?.font = AppIdentity.isDevelopment
       ? .systemFont(ofSize: 9, weight: .bold) : .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
     update()
+  }
+
+  /// Gives the place in the menu bar away. This object does nothing any more.
+  func leave() -> NSStatusItem? {
+    defer { item = nil }
+    return item?.leave()
   }
 
   func update() {

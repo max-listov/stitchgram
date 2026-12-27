@@ -16,7 +16,7 @@ struct ChatKeySheet: View {
   @State private var picking = false
   @State private var revoking = false
   @State private var token: String?
-  @State private var action = SheetAction()
+  @State private var action = StitchWork()
 
   init(store: ServiceStore, account: String, key: ChatKey? = nil, name: String = "", chats: [API.ChatKeyChat] = [], writing: API.Writing = .ask, token: String? = nil) {
     self.store = store
@@ -121,7 +121,7 @@ struct ChatKeySheet: View {
       Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
       Button(current == nil ? "Create Key" : "Save", action: save)
         .keyboardShortcut(.defaultAction)
-        .disabled(action.working || cleanName.isEmpty || !changed || (!everywhere && chats.isEmpty))
+        .disabled(action.isRunning || cleanName.isEmpty || !changed || (!everywhere && chats.isEmpty))
     }
   }
 
@@ -136,7 +136,7 @@ struct ChatKeySheet: View {
       let input = API.KeysIssueInput(
         name: cleanName, chats: everywhere ? nil : chats.map { .string($0.id) }, writing: writing,
         durationMinutes: term.field(), maxReads: reads.field(), maxWrites: writes.field())
-      action.run({ token = try await store.issue(input, for: account) }, then: {})
+      action.run { token = try await store.issue(input, for: account) }
     }
   }
 
@@ -166,6 +166,8 @@ struct RequestRow: View {
   /// `nil`: the account of the key is not connected.
   let account: String?
   let now: Date
+  /// Somebody asked for this write from outside, so the eye must find it.
+  var isMarked = false
   @State private var working = false
 
   var body: some View {
@@ -197,6 +199,12 @@ struct RequestRow: View {
       .frame(maxWidth: .infinity, alignment: .leading)
     }
     .padding(.vertical, 3)
+    // A grouped form draws its own rows and ignores a row background, so the mark is a part of the row.
+    .background {
+      if isMarked {
+        RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.18)).padding(.horizontal, -7).padding(.vertical, -4)
+      }
+    }
   }
 
   private func quote(_ text: String) -> some View {

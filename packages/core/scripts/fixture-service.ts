@@ -9,6 +9,7 @@
  * FIXTURE_LIVE=1 adds a call every few seconds. FIXTURE_ANY_APP=1 lets a development app
  * change the people list. Without it only the installed app can, as in the real service.
  * FIXTURE_HOST replaces the name of this computer, and FIXTURE_PHOTOS is a folder with a photo for each chat.
+ * FIXTURE_OWNER_SOCKET is where the checks of the app are asked as the owner.
  * FIXTURE_ACCOUNTS=3 adds two more Telegram accounts: one for work, and one that is signed out.
  */
 
@@ -35,6 +36,8 @@ import { telegramSurface } from '../src/server/surface';
 import type { WatchConfig } from '../src/telegram/watch-config';
 import { testingServices } from '../src/testing/service';
 import { TestStore } from '../src/testing/store';
+import { appWindow } from '../src/window/window';
+import { askTheChecks } from './fixture-owner';
 
 const env = z
   .object({
@@ -46,6 +49,7 @@ const env = z
     FIXTURE_ACCOUNTS: z.literal('3').optional(),
     FIXTURE_HOST: z.string().min(1).optional(),
     FIXTURE_PHOTOS: z.string().min(1).optional(),
+    FIXTURE_OWNER_SOCKET: z.string().startsWith('/').optional(),
   })
   .parse(environment);
 if (env.FIXTURE_STATE) mkdirSync(env.FIXTURE_STATE, { recursive: true, mode: 0o700 });
@@ -151,6 +155,7 @@ const cli = (
   user: 'emma',
   harness,
   session,
+  conversation: null,
   cwd,
 });
 const claude = cli('Claude Code', 'desk:assistant', '/home/tester/projects/site');
@@ -262,6 +267,7 @@ function seed() {
     chat: news,
     input: { channel: news.id, message: post },
     messages: [],
+    conversation: null,
     fields: [{ name: 'message', value: post }],
   });
   const byKey = ({ id, name }: { id: string; name: string }) => ({
@@ -473,6 +479,7 @@ const call = (over: Partial<ActivityStart>): ActivityStart => ({
   principal: 'operator',
   grant: null,
   key: null,
+  purpose: null,
   target: null,
   targetTitle: null,
   items: null,
@@ -604,6 +611,7 @@ const surface = telegramSurface(
     store,
     source: { ...main.activity, service: route('activity') },
     recipients: route('recipients'),
+    window: appWindow({ store, approvals: () => keys.approvals() }),
   },
 );
 const server = createServer({
@@ -626,9 +634,12 @@ const live =
     );
     setTimeout(() => store.finish(id, { outcome: 'succeeded', code: null }), 700);
   }, 4_000);
+const endAsking =
+  env.FIXTURE_OWNER_SOCKET && (await askTheChecks(env.FIXTURE_OWNER_SOCKET));
 console.log(`Fixture service: ${server.url}`);
 async function stop() {
   clearInterval(live);
+  if (endAsking) await endAsking();
   surface.disconnect();
   await server.shutdown({ gracePeriodMs: 500, forceTimeoutMs: 500 });
   await surface.close();

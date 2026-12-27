@@ -58,9 +58,9 @@ struct ProblemActions: View {
   var body: some View {
     if store.needsSetup {
       Button("Connect Telegram…") { store.openSignIn?(.setup) }
-    } else if problem == .unreachable, store.managesLocalService {
+    } else if problem == .unreachable, store.managesAccounts {
       LocalServiceButton(action: .start, store: store)
-      if store.managesAccounts { Button("Sign In Again…") { store.openSignIn?(.again(account: ServiceStore.mainAccount)) } }
+      Button("Sign In Again…") { store.openSignIn?(.again(account: ServiceStore.mainAccount)) }
     }
   }
 }

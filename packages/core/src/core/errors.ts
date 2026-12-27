@@ -44,6 +44,11 @@ const messages = {
     400,
   ],
   FILE_NOT_FOUND: ['The file does not exist on the computer that runs the service.', 404],
+  FILE_EXISTS: ['A file with this name already exists. Choose another name.', 409],
+  TRANSCRIBE_NOT_FOUND: [
+    'The computer that runs the service has no transcribe command.',
+    409,
+  ],
   METADATA_NOT_FOUND: ['The folder has no meta.json.', 404],
   METADATA_MEDIA_INVALID: ['meta.json can name only files inside its own folder.', 400],
   METADATA_MEDIA_NOT_FOUND: ['meta.json names a file that does not exist.', 404],

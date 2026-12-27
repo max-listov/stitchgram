@@ -1,15 +1,15 @@
 # Account operations
 
-The [account contract](../../packages/shared/src/contract.ts) defines 52 operations. Each one is an HTTP route, an MCP tool, a CLI command and an SDK method with the same name, input and result. `stitchgram <operation> --help` prints the fields.
+The [account contract](../../packages/shared/src/contract.ts) defines 54 operations. Each one is an HTTP route, an MCP tool, a CLI command and an SDK method with the same name, input and result. `stitchgram <operation> --help` prints the fields.
 
 | Task | Operations |
 | --- | --- |
 | Find a person or a chat | `getMe`, `getChat`, `findChats`, `iterDialogs`, `unreadDialogs`, `listContacts`, `listMembers`, `listTopics` |
-| Read messages | `iterMessages`, `getMessages`, `searchGlobal`, `waitForMessage`, `getButtons`, `listScheduled` |
+| Read messages | `iterMessages`, `saveHistory`, `getMessages`, `searchGlobal`, `waitForMessage`, `getButtons`, `listScheduled` |
 | Write | `sendMessage`, `sendFile`, `sendAlbum`, `sendPoll`, `saveDraft`, `editMessage`, `forwardMessages`, `copyChannel` |
 | Act on a message | `react`, `pinMessage`, `markRead`, `clickButton`, `deleteMessages`, `deleteScheduled` |
 | Manage chats | `createChat`, `updateChat`, `setChatPhoto`, `updateDialog`, `joinChat`, `leaveChat`, `setMember`, `createInviteLink` |
-| Work with files and archives | `downloadMedia`, `downloadProfilePhoto`, `savePost`, `sendFolder`, `editFolder`, `syncMeta`, `scrapeChannel`, `archiveChannel`, `refreshArchive`, `archiveComments`, `verifyArchive`, `transcribeArchive` |
+| Work with files and archives | `downloadMedia`, `transcribeMessages`, `downloadProfilePhoto`, `savePost`, `sendFolder`, `editFolder`, `syncMeta`, `scrapeChannel`, `archiveChannel`, `refreshArchive`, `archiveComments`, `verifyArchive`, `transcribeArchive` |
 | Receive events | `eventsStatus`, `eventsFlush` |
 | Anything else | `readApi`, `callApi` |
 
@@ -29,6 +29,8 @@ These refusals have a fixed text. They never repeat the chat, the message or the
 | `BUTTON_SELECTOR_INVALID` · 400, `BUTTON_NOT_SUPPORTED` · 400 | The call names no button, more than one, or a type that cannot be pressed. |
 | `PATH_NOT_ABSOLUTE` · 400, `PATH_NOT_ALLOWED` · 400 | Use an absolute path outside the folder with the service configuration. |
 | `FILE_NOT_FOUND` · 404 | The file does not exist on the computer that runs the service. |
+| `FILE_EXISTS` · 409 | The file is already there. `saveHistory` never replaces a file. |
+| `TRANSCRIBE_NOT_FOUND` · 409 | The computer that runs the service has no [`transcribe` command](channel-archive.md#local-transcription). |
 | `METADATA_NOT_FOUND` · 404 | The folder has no `meta.json`. |
 | `METADATA_MEDIA_INVALID` · 400, `METADATA_MEDIA_NOT_FOUND` · 404 | `meta.json` names a file outside its folder, or one that does not exist. |
 | `CHANNEL_MISSING`, `MESSAGE_ID_MISSING`, `CAPTION_TOO_LONG` · 400 | Correct the call or `meta.json`. |
@@ -38,12 +40,82 @@ A lookup without a connection returns `TELEGRAM_UNAVAILABLE`, and one that Teleg
 
 Files that the service creates, including downloads and archives, are readable only by the user who runs it.
 
+## Find a chat
+
+`findChats` looks through the chats of the account first, the archived ones included, and then asks Telegram for public ones. The chats of the account always come first.
+
+```sh
+stitchgram findChats --profile local --query "harbour" --table id,title,known,exact
+```
+
+A name matches in the other alphabet too, so `харбор` finds `Harbor`. Words of 4 to 7 letters can have one mistake, longer ones two. Then `exact` is `false`: the name is only similar, so make sure that it is the right chat before you write there. `known` says that the account already has the chat or the contact.
+
+The service reads the whole list of chats once in ten minutes and keeps it in memory. A search in between asks only for the most recent chats, so several searches in a row do not make Telegram slow the account down. A new chat is found at once. A chat without news that changed its name, or that the account left, can keep the old entry for that time.
+
 ## Read a history
 
-`iterMessages` returns one page of at most 100 messages, oldest first. Combine `search`, `from`, `kind`, `since`, `until` and `topicId` as needed. `commentsOf` reads the comments under one channel post. It works with the dates, `offsetId` and `afterId` and with no other filter. The comments are messages of the discussion group, so their IDs mean nothing in the channel.
+`iterMessages` returns one page of at most 100 messages, oldest first. Combine `search`, `from`, `kind`, `since`, `until` and `topicId` as needed. Write a time with its offset, such as `2026-05-31T09:00:00+02:00`. `commentsOf` reads the comments under one channel post. It works with the dates, `offsetId` and `afterId` and with no other filter. The comments are messages of the discussion group, so their IDs mean nothing in the channel.
 
-- To go back in time, pass the returned `nextOffsetId` as `offsetId`. It is `null` when `since` ended the history.
+- To go back in time, pass the returned `nextOffsetId` as `offsetId`. It is `null` when nothing is left, also when `since` ended the history.
 - To read what is new, pass the last known ID as `afterId`. The next one is in `nextAfterId`, also when nothing is new.
+
+## Save a whole period
+
+`saveHistory` reads all pages of a period itself and writes them to one new JSON file on the service host.
+
+```sh
+stitchgram saveHistory --profile local --channel "$PEER" --since "2026-05-01T00:00:00+02:00" --until "2026-06-01T00:00:00+02:00" --file "$DATA_DIR/may.json" --json
+```
+
+The answer has the number of messages, the `first` and the `last` one with their dates, and `complete`. The file has the same summary and then `messages`, oldest first, one on each line, in the form [described below](#what-a-message-says). Without `until`, the period ends now.
+
+`complete` is `true` only when the service has reached the first moment of the period or an empty page before it. One call saves about 20,000 messages. For a longer period, `complete` is `false`: call again with the returned `nextOffsetId` as `offsetId` and another file. A call that is refused or stopped leaves no file, so a part is never taken for the whole.
+
+## Read voice messages
+
+`transcribeMessages` turns up to 100 voice, audio and video messages into text. It needs the same [`transcribe` command](channel-archive.md#local-transcription) as an archive, and the recordings stay on the service host.
+
+```sh
+stitchgram transcribeMessages --profile local --channel "$PEER" --messageIds:='[1204,1210]' --json
+```
+
+Each message has its own result. `failed` counts those without a text, and the others still have theirs.
+
+| `error` | Meaning |
+| --- | --- |
+| `MESSAGE_NOT_FOUND` | The chat has no such message. |
+| `NO_SOUND` | The message has no recording. |
+| `MEDIA_UNAVAILABLE` | Telegram did not give the whole file. |
+| `TRANSCRIPTION_EMPTY` | The command heard no words. |
+| `TRANSCRIPTION_FAILED` | The command ended with an error. The service log has its code. |
+
+The files load four at a time and are transcribed one after another. They are deleted when the call ends. The command can keep a cache of its own.
+
+## What a message says
+
+Every operation that returns messages describes them in the same way.
+
+| Field | Content |
+| --- | --- |
+| `author` | ID, name, username and kind of the sender. A channel post and an anonymous administrator have the chat itself here, with the name under the post in `signature`. |
+| `topic` | ID and title of the forum topic, or `null` outside a forum. Pass its `id` as `topicId`. |
+| `replyTo` | ID and author of the message that this one answers. `chatId` is set when that message is in another chat. |
+| `forwardedFrom` | Who wrote a forwarded message first. A hidden account has only a name. |
+| `action` | What happened, for a service message such as `chatAddUser`. Its `text` is empty. |
+
+An empty `name`, `title` or `replyTo.author` means that Telegram did not send it or that the message is gone. The service does not guess. `searchGlobal` adds the `chat` of each message and does not look up topic titles or answered messages in other chats.
+
+A page takes at most two more requests to Telegram, one for the topics and one for the answered messages outside the page. When Telegram refuses one of them, the page still arrives.
+
+Telegram's own object is long, so it comes only with `raw: true`. An [archive](channel-archive.md) always keeps it.
+
+## Say why
+
+Every account operation accepts `purpose`: one phrase of at most 160 characters that tells the owner why the call is made. It appears in the [activity journal](activity-journal.md) and next to a write that waits for approval. It never reaches Telegram.
+
+```sh
+stitchgram iterMessages --profile local --channel "$PEER" --limit 50 --purpose "Collect the questions of this week"
+```
 
 ## Send
 

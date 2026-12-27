@@ -71,6 +71,7 @@ export function telegramAccount(options: {
       name: [me.firstName, me.lastName].filter(Boolean).join(' '),
       username: me.username ?? null,
     };
+    peers.self = id;
     let dialogs = 0;
     for await (const dialog of connected.iterDialogs({})) {
       dialogs++;

@@ -49,6 +49,12 @@ test('a line says when, who, what, where to, from where and the result', () => {
   ).toEndWith('REFUSED TELEGRAM_WRITE_REFUSED');
 });
 
+test('a purpose ends the line and cannot control the terminal', () => {
+  expect(
+    activityLines([{ ...entry, purpose: 'Confirm the\n\u001b[2Jmeeting' }], day),
+  ).toEndWith('  ok  — Confirm the  [2Jmeeting');
+});
+
 test('a call of another account names it', () => {
   expect(activityLines([{ ...entry, account: 'work' }], day)).toEndWith(
     '  ok  account work',

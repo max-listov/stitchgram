@@ -79,6 +79,7 @@ const approvalState = z.enum([
   'unknown',
   'denied',
   'expired',
+  'withdrawn',
 ]);
 /** One write that waits for the owner, or the trace of a decided one without its content. */
 export const approval = z.object({
@@ -90,6 +91,8 @@ export const approval = z.object({
   fields: z.array(z.object({ name: z.string(), value: z.string() })),
   /** The existing messages that the call touches. Empty after the decision. */
   messages: z.array(z.object({ id, text: z.string() })),
+  /** The conversation of the agent that asked. An earlier service does not send it. */
+  conversation: z.string().nullish(),
   createdAt: count,
   expiresAt: count,
   state: approvalState,
@@ -201,6 +204,16 @@ export const keyContract = holder(
       expose: ALL_TRANSPORTS,
       // The answer comes late on purpose. Every client waits longer than the longest wait.
       timeout: 75_000,
+    },
+    withdraw: {
+      method: 'POST',
+      path: '/withdraw',
+      desc: "Take back your own write that still waits for the owner's decision. It is never sent.",
+      input: z.strictObject({
+        id: z.uuid().describe('approvalId from the APPROVAL_REQUIRED refusal'),
+      }),
+      output: z.object({ ok: z.boolean() }),
+      expose: ALL_TRANSPORTS,
     },
   },
 );

@@ -3,7 +3,7 @@ title: StitchGram runtime and StitchKit contracts
 description: How one managed Telegram session serves HTTP, CLI and MCP requests and reports uncertain outcomes.
 status: active
 created: 2026-12-12 11:41 +04:00
-updated: 2026-12-23 09:25 +04:00
+updated: 2026-12-26 17:35 +04:00
 type: architecture
 ---
 
@@ -15,16 +15,17 @@ One service process owns one Telegram user session. It accepts HTTP requests, in
 
 | Layer | Responsibility |
 | --- | --- |
-| [Account contract](../../packages/shared/src/contract.ts) | Define the 52 [account operations](account-operations.md) with named Zod inputs and outputs, transport exposure and effect metadata |
+| [Account contract](../../packages/shared/src/contract.ts) | Define the 54 [account operations](account-operations.md) with named Zod inputs and outputs, transport exposure and effect metadata |
 | [Bot test contracts](../../packages/shared/src/testing.ts) | Define four account-level grant operations and three scoped runner operations |
 | [Chat key contracts](../../packages/shared/src/keys.ts) | Define six owner operations on [keys for chosen chats](chat-keys.md), two operations of the holder, and the account operations that a key can reach |
 | [TypeScript SDK](sdk.md) | Derive separate clients from the same contracts, check inputs and responses, and keep credentials scoped to one service origin |
 | [Activity contract](../../packages/shared/src/activity.ts) | Define the operator reads of the [activity journal](activity-journal.md), its live feed and profile photos |
 | [Services](../../packages/core/src/service) | Implement reads, publication, mutations, content, archives and copies using the managed Telegram client |
 | [Server](../../packages/core/src/server/surface.ts) | Bind services to HTTP and mount the MCP handler at `/mcp` on the same listener |
+| [Programs](../../packages/core/src/programs) | Tell a program of the same user, over a local socket, [what an agent did](activity-journal.md#steps-for-a-program-that-shows-the-conversation). No account operation is open there. |
 | [CLI](../../packages/core/src/cli/remote.ts) | Use `implementRemote` with a selected HTTP profile. Static help needs no account or profile. |
 
-StitchKit's `implement` binds each contract to the corresponding service. Both `createServer` and `createMcpHandler` dispatch to these implementations. The CLI uses `createCli`, plus local commands for writing profiles and managing the optional [macOS app](mac-app.md). The operation catalog covers the application features listed in the contracts. `readApi` and `callApi` reach the [approved methods](account-operations.md#call-any-other-method) of Telegram's TL API.
+StitchKit's `implement` binds each contract to the corresponding service. Both `createServer` and `createMcpHandler` dispatch to these implementations. The CLI uses `createCli`, plus local commands for writing profiles and managing the optional [macOS app](mac-app.md). MCP and `stitchgram --help` give an agent the same [instructions](../../packages/core/src/core/instructions.ts). The operation catalog covers the application features listed in the contracts. `readApi` and `callApi` reach the [approved methods](account-operations.md#call-any-other-method) of Telegram's TL API.
 
 The server imports the MCP adapter from `stitchkit/tools/mcp`. This entry point needs no AI SDK. The CLI uses the remote contract without embedding the Telegram client, MCP server or AI SDK. The [core](../../packages/core/package.json) and [shared](../../packages/shared/package.json) manifests declare the StitchKit dependency.
 
@@ -53,15 +54,19 @@ Whoever has the session has the account, without a code and without the password
 
 macOS encrypts the keychain and gives the item only to the program that saved it, also after an update of that program. For any other program macOS asks you first. A copy of the disk or a backup is useless without your login password. This is not a wall against a program that runs as you: it can start StitchGram itself.
 
-The service of a checkout runs through Bun, so there macOS gives the item to every script that the same Bun runs. The installed program contains Bun as well. A program that runs as you can start it with its own code and ask for the item in its name. The keychain protects a copied disk and keeps out other programs that ask directly. It does not protect from a program that runs as you.
+The installed program contains Bun. A program that runs as you can start it with its own code and ask for the item in its name. The keychain protects a copied disk and keeps out other programs that ask directly. It does not protect from a program that runs as you.
 
 Versions up to 0.3.1 used a file on macOS too. The next start copies its session into the keychain. The file goes when the service is ready, so an update that fails can go back.
 
-The name of the item contains the folder with the configuration. After you move a checkout, sign in again. If you delete the folder by hand, the item stays: use `stitchgram logout --confirm` first.
+The name of the item contains the folder with the configuration. On Linux, sign in again after you move a checkout. If you delete the folder by hand, the item stays: use `stitchgram logout --confirm` first.
 
-On Linux, systemd starts the installed program with `stitchgram serve`. On macOS, launchd starts it through `~/.local/libexec/StitchGram Service.app`, which gives the service its name and icon and keeps it out of the list of apps. The program carries this app, signed and notarized. Its launcher starts only a program of the same developer. Until version 0.7.2 the program was the service itself: the next installation or update moves it, and puts the old service back when the new one does not answer. A program that was built without the app still runs as its own service. The [manager](../../packages/core/src/host/manager.ts) refuses to change a service that runs another program or belongs to another checkout. On macOS it also refuses to work with a changed `HOME`, because launchd has one list of services for the user. An installation leaves a service alone that is current and answers, and starts one again that does not.
+On Linux, systemd starts the installed program with `stitchgram serve`. On macOS, launchd starts it through `~/.local/libexec/StitchGram Service.app`, which gives the service its name and icon and keeps it out of the list of apps. The program carries this app, signed and notarized. Its launcher starts only this program: it checks the developer and the identifier of the signature. Until version 0.7.2 the program was the service itself: the next installation or update moves it, and puts the old service back when the new one does not answer. A program that was built without the app still runs as its own service. The [manager](../../packages/core/src/host/manager.ts) refuses to change a service that runs another program or belongs to another installation. On macOS it also refuses to work with a changed `HOME`, because launchd has one list of services for the user. An installation leaves a service alone that is current and answers, and starts one again that does not.
 
-From a checkout on macOS, the service runs through `~/.local/libexec/StitchGram Service.app/Contents/MacOS/stitchgram-launcher` (`com.stitchgram.service`) under `~/Library/LaunchAgents/com.stitchgram.service.plist` with `AssociatedBundleIdentifiers: ["com.stitchgram.service"]` and `ExitTimeOut: 25`. The launcher requires `launchd` as its parent (`ppid == 1`), accepts only the server entry point, forwards termination signals to the Bun child, and stays alive as the responsible process for macOS Login Items and privacy attribution. `bun run service:verify` checks the code signature, sealed icon, responsible PID, single listener/session owner and authenticated HTTP/CLI health. BTM attribution is a separate check, `-- --login-item`, because macOS asks for an administrator password to read it. Without it the result says `checked: false`.
+On macOS a checkout [builds and installs](../../packages/core/scripts/mac-installation.ts) the same program, so there is one kind of service. launchd runs `~/.local/libexec/StitchGram Service.app/Contents/MacOS/stitchgram-launcher`, and that starts `~/.local/libexec/com.stitchgram.service.programs/stitchgram-service serve`. This file is the installed program under the name that the list of processes shows. The definition is `~/Library/LaunchAgents/com.stitchgram.service.plist`, with `AssociatedBundleIdentifiers: ["com.stitchgram.service"]` and `ExitTimeOut: 25`. The launcher requires `launchd` as its parent (`ppid == 1`), forwards termination signals, and stays alive as the responsible process for macOS Login Items and privacy attribution.
+
+The program is signed as `com.stitchgram.cli` and not as the app of the service. Whoever starts it directly, also with a variable that turns it into Bun, gets a program without the rights of the service. It loads only native files with its own signature. Every program of the person can write a job for launchd that names the launcher. The launcher therefore starts the program only with `serve`, in `/`, and takes no `PATH` and no unknown variable from the job. The command [`transcribe`](../../packages/core/src/archive/transcribe.ts) belongs to the person, so it runs without the rights of the service, and macOS asks for it separately.
+
+`bun run service:verify` checks the names of the processes, the code signature, sealed icon, responsible PID, single listener/session owner and authenticated HTTP/CLI health. It fails when a process of the service has another name, for example `bun`. BTM attribution is a separate check, `-- --login-item`, because macOS asks for an administrator password to read it. Without it the result says `checked: false`.
 
 On Linux, the [systemd unit](../../packages/core/src/linux/systemd.ts) runs the server directly in the user's manager. It restarts after any exit and allows 25 seconds to stop. The installation enables lingering for the user, so the service starts at boot.
 
@@ -104,7 +109,7 @@ Every operation that reaches a person shares this destination check, including e
 | Default HTTP JSON body | 1 MiB |
 | Scoped action JSON body | 10 MiB for `/test/run` |
 
-The CLI can tabulate and count fields in a returned collection. History reads preserve available messages, literal text, raw data and entities. A missing requested ID can be absent from the result. The CLI's display options limit what appears in the terminal.
+The CLI can tabulate and count fields in a returned collection. History reads preserve available messages, literal text and entities, and [describe the author, topic and answered message](account-operations.md#what-a-message-says) of each. Telegram's own object comes with `raw: true`. A missing requested ID can be absent from the result. The CLI's display options limit what appears in the terminal.
 
 File operations require an explicit absolute path on the service host. The [path guard](../../packages/core/src/core/paths.ts) rejects paths in the checkout and checks existing ancestors through symlinks. Publication metadata must keep its media inside the selected folder. Grant the service operating-system access only to files the operator intends it to handle.
 

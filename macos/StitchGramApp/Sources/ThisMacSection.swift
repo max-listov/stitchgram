@@ -4,9 +4,9 @@ import SwiftUI
 struct ThisMacSection: View {
   let store: ServiceStore
   @State private var update: ServiceStore.Update?
-  @State private var updating = SheetAction()
+  @State private var updating = StitchWork()
   @State private var replacing = false
-  @State private var rekeying = SheetAction()
+  @State private var rekeying = StitchWork()
   @State private var notice: String?
   @State private var sheet: Sheet?
   private enum Sheet: String, Identifiable {
@@ -15,24 +15,24 @@ struct ThisMacSection: View {
   }
 
   var body: some View {
-    let place = Tool.place
+    let program = Tool.program
     SwiftUI.Section {
       HStack {
         if store.problem == .unreachable {
           ProblemActions(problem: .unreachable, store: store)
-        } else {
+        } else if program != nil {
           LocalServiceButton(action: .restart, store: store)
           LocalServiceButton(action: .stop, store: store)
         }
         Spacer()
         Button("Open Log") { NSWorkspace.shared.open(LocalService.log) }
       }
-      if let place {
-        updates(place)
+      if program != nil {
+        updates
         LabeledContent("Owner key") {
           HStack(spacing: 8) {
-            if rekeying.working { ProgressView().controlSize(.small) }
-            Button("Replace…") { replacing = true }.disabled(rekeying.working)
+            if rekeying.isRunning { ProgressView().controlSize(.small) }
+            Button("Replace…") { replacing = true }.disabled(rekeying.isRunning)
           }
         }
         if let failure = rekeying.failure { FailureLine(text: failure) }
@@ -51,16 +51,16 @@ struct ThisMacSection: View {
             Button("Close", systemImage: "xmark") { self.notice = nil }.labelStyle(.iconOnly).buttonStyle(.borderless)
           }
         }
-        if !place.isSource { Button("Uninstall StitchGram…", role: .destructive) { sheet = .uninstall } }
+        Button("Uninstall StitchGram…", role: .destructive) { sheet = .uninstall }
       }
     } header: { Text("This Mac") } footer: {
-      Text("The service works without this app. Quitting the app does not stop it." + (place == nil
+      Text("The service works without this app. Quitting the app does not stop it." + (program == nil
         ? " An older version set up this service. Run the installer again to update it, replace its key and change its port here."
-        : place?.isSource == true ? " It runs from its source folder, so Git updates it, and that folder removes it." : ""))
+        : ""))
     }
     .confirmationDialog("Replace the owner key?", isPresented: $replacing) {
       Button("Replace Key", role: .destructive) {
-        rekeying.run({ notice = Self.notice("The key is replaced.", try await store.replaceOwnerKey(), "key") }, then: {})
+        rekeying.run { notice = Self.notice("The key is replaced.", try await store.replaceOwnerKey(), "key") }
       }
     } message: {
       Text("Every program with the current key loses access at once. This Mac gets the new key by itself. Keys for chats and bots stay.")
@@ -77,17 +77,15 @@ struct ThisMacSection: View {
     others.isEmpty ? done : "\(done) These connections still have the previous \(what): \(others.joined(separator: ", "))."
   }
 
-  @ViewBuilder private func updates(_ place: Tool.Place) -> some View {
+  @ViewBuilder private var updates: some View {
     LabeledContent("Updates") {
       HStack(spacing: 8) {
-        if updating.working { ProgressView().controlSize(.small) }
-        if place.isSource {
-          Text("From the source folder").foregroundStyle(.secondary)
-        } else if let update, update.action == "available" {
-          Button("Install \(update.latest)…") { updating.run({ self.update = try await store.installUpdate() }, then: {}) }.disabled(updating.working)
+        if updating.isRunning { ProgressView().controlSize(.small) }
+        if let update, update.action == "available" {
+          Button("Install \(update.latest)…") { updating.run { self.update = try await store.installUpdate() } }.disabled(updating.isRunning)
         } else {
           if let update { Text(update.action == "updated" ? "Updated to \(update.version)" : "This is the newest version").foregroundStyle(.secondary) }
-          Button("Check Now") { updating.run({ update = try await store.checkForUpdate() }, then: {}) }.disabled(updating.working)
+          Button("Check Now") { updating.run { update = try await store.checkForUpdate() } }.disabled(updating.isRunning)
         }
       }
     }
@@ -101,7 +99,7 @@ struct PortSheet: View {
   let done: ([String], Int) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var text = ""
-  @State private var action = SheetAction()
+  @State private var action = StitchWork()
 
   private var port: Int? {
     text.wholeMatch(of: /[0-9]{4,5}/).flatMap { Int($0.0) }.flatMap { (1_024...65_535).contains($0) && $0 != store.profile?.url.port ? $0 : nil }
@@ -126,7 +124,7 @@ struct PortSheet: View {
         guard let port else { return }
         action.run({ done(try await store.changePort(to: port), port) }, then: { dismiss() })
       }
-      .keyboardShortcut(.defaultAction).disabled(action.working || port == nil)
+      .keyboardShortcut(.defaultAction).disabled(action.isRunning || port == nil)
     }
   }
 }
@@ -135,7 +133,7 @@ struct UninstallSheet: View {
   let store: ServiceStore
   @Environment(\.dismiss) private var dismiss
   @State private var signOut = true
-  @State private var action = SheetAction()
+  @State private var action = StitchWork()
 
   var body: some View {
     SheetFrame(action: action) {
@@ -152,9 +150,9 @@ struct UninstallSheet: View {
       }
     } buttons: {
       Spacer()
-      Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(action.working)
+      Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(action.isRunning)
       Button("Uninstall", role: .destructive) { action.run({ try await store.uninstall(signingOut: signOut) }, then: { dismiss() }) }
-        .disabled(action.working)
+        .disabled(action.isRunning)
     }
   }
 }

@@ -23,16 +23,16 @@ final class SignIn {
   let purpose: Purpose
   /// The account that signs in.
   private(set) var account: String?
-  @ObservationIgnored private let place: Tool.Place?
+  @ObservationIgnored private let program: StitchProgram?
   private(set) var usesPhone = false
   @ObservationIgnored private var name: String?
   @ObservationIgnored private var signedIn = false
   @ObservationIgnored private var process: Process?
   @ObservationIgnored private var input: FileHandle?
 
-  init(_ purpose: Purpose, at place: Tool.Place? = Tool.place) {
+  init(_ purpose: Purpose, with program: StitchProgram? = Tool.program) {
     self.purpose = purpose
-    self.place = place
+    self.program = program
     if case .again(let account) = purpose { self.account = account }
   }
 
@@ -51,18 +51,21 @@ final class SignIn {
       return
     }
     step = .working("Connecting…")
-    guard let place else {
-      step = .failed(message: "The StitchGram program is not on this Mac.", hint: "Install StitchGram again.")
+    guard let program else {
+      step = .failed(message: Tool.missing.reason, hint: "Install StitchGram again.")
       return
     }
-    let process = Tool.process(place, arguments)
     let (input, output) = (Pipe(), Pipe())
-    process.standardInput = input
-    process.standardOutput = output
-    process.standardError = FileHandle.nullDevice
     // A tool that has already ended must not end the app when it writes an answer.
     _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-    do { try process.run() } catch {
+    let process: Process
+    do {
+      process = try program.process(arguments)
+      process.standardInput = input
+      process.standardOutput = output
+      process.standardError = FileHandle.nullDevice
+      try process.run()
+    } catch {
       step = .failed(message: "The StitchGram program did not start.", hint: error.localizedDescription)
       return
     }

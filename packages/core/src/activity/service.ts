@@ -65,7 +65,23 @@ export function activityService(source: ActivitySource) {
       ]),
     ].filter((name) => typeof name === 'string');
   };
+  /** The chat behind a name in the journal. Null when the account does not know it. */
+  function chat(target: string) {
+    const known = source.peers.id(target);
+    const own = known === 'me' || known === source.account.id;
+    const id = own ? source.account.id : known;
+    return id === null
+      ? null
+      : {
+          id,
+          username: own
+            ? source.account.username
+            : (source.peers.get(id)?.username ?? null),
+          photo: () => source.photo(own ? 'me' : id),
+        };
+  }
   return {
+    chat,
     service: implement(activityContract, {
       list: ({ input: { chat, ...query } }) =>
         source.store.list({ ...query, ...(chat ? { chat: chatNames(chat) } : {}) }),
@@ -101,12 +117,9 @@ export function activityService(source: ActivitySource) {
         }
         return { peers: source.peers.search(input.search, input.kinds) };
       },
-      photo: async ({ input }) => {
-        const id = source.peers.id(input.peer);
-        return {
-          image: id && (await source.photo(id === source.account.id ? 'me' : id)),
-        };
-      },
+      photo: async ({ input }) => ({
+        image: (await chat(input.peer)?.photo()) ?? null,
+      }),
     }),
     /** Changes with everything in the overview that has no journal record of its own. */
     connectionState: () =>

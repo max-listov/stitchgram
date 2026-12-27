@@ -1,6 +1,5 @@
 import { AppError } from 'stitchkit/contract';
-import { runNativeCommand } from 'stitchkit/process';
-import { parseCodesignDetails } from 'stitchkit/service-host/macos';
+import { readMacosSignature } from 'stitchkit/service-host/macos';
 import { standalone } from '../core/paths';
 import { verifyStitchGramBundleSignature } from './bundle';
 
@@ -11,18 +10,7 @@ export interface TeamSources {
 }
 const signatures: TeamSources = {
   // The running process and not its file: an update replaces the file while the old program still runs.
-  program: async () => {
-    const { stderr } = await runNativeCommand({
-      executable: '/usr/bin/codesign',
-      args: ['-dvvv', String(process.pid)],
-      envPolicy: 'ambient',
-      ownerLoss: 'terminate',
-      timeoutMs: 5_000,
-      capture: true,
-      maxOutputBytes: 64 * 1024,
-    });
-    return parseCodesignDetails(new TextDecoder().decode(stderr)).teamIdentifier;
-  },
+  program: async () => (await readMacosSignature()).teamIdentifier,
   launcher: async () => (await verifyStitchGramBundleSignature()).teamIdentifier,
 };
 const UNSIGNED = {

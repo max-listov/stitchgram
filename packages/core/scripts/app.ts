@@ -1,15 +1,18 @@
+import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { refuseBuildPath } from 'stitchdevkit/release/installable';
+import { repositoryRoot } from '../src/core/paths';
 import {
   buildApp,
   builtDevApp,
   compileWithApp,
+  keepInstalledAppLive,
   packApp,
   runProgram,
   testSources,
 } from '../src/macos/app/build';
 import { APP } from '../src/macos/app/identity';
 import { installApp } from '../src/macos/app/install';
-import { refuseBuildPath } from './build-path';
 import { withFixture } from './stand';
 
 const [command, value] = process.argv.slice(2);
@@ -17,7 +20,7 @@ const [command, value] = process.argv.slice(2);
 switch (command) {
   case 'check': {
     const program = await compileWithApp('Tests', testSources());
-    await withFixture({ accounts: true, pace: 20 }, (env) =>
+    await withFixture({ accounts: true, pace: 20, asksOwner: true }, (env) =>
       runProgram(program, [], env),
     );
     break;
@@ -55,7 +58,7 @@ switch (command) {
   case 'build': {
     if (value && value !== '--release') throw new Error('Usage: app build [--release]');
     const app = await buildApp({ release: value !== undefined });
-    refuseBuildPath(app.appPath);
+    await refuseBuildPath({ path: app.appPath, folders: [homedir(), repositoryRoot] });
     console.log(
       JSON.stringify(
         { ...app, archive: await packApp(app.appPath, APP.archive) },
@@ -67,11 +70,16 @@ switch (command) {
   }
   case 'install': {
     const { teamIdentifier: team, appPath } = await buildApp();
-    const archive = Bun.file(await packApp(appPath, APP.archive));
-    console.log(JSON.stringify(await installApp(archive, { team }), null, 2));
+    console.log(JSON.stringify(await installApp(appPath, { team }), null, 2));
     break;
   }
+  case 'live':
+    if (value && value !== '--once') throw new Error('Usage: app live [--once]');
+    await keepInstalledAppLive({ once: value !== undefined });
+    break;
   default:
-    console.error('Usage: app <check|dev [--sign-in]|build [--release]|install>');
+    console.error(
+      'Usage: app <check|dev [--sign-in]|live [--once]|build [--release]|install>',
+    );
     process.exit(2);
 }

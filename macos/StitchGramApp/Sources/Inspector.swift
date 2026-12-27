@@ -6,7 +6,7 @@ struct Inspector: View {
   let store: ServiceStore
   let showActivity: (JournalScope) -> Void
   var body: some View {
-    if let entry = history.selected {
+    if let entry = history.list.selected {
       EntryDetails(entry: entry, photos: photos, store: store, showActivity: showActivity)
     } else {
       ContentUnavailableView("No Selection", systemImage: "sidebar.trailing", description: Text("Select a record to see its details."))
@@ -28,6 +28,7 @@ struct EntryDetails: View {
           VStack(alignment: .leading, spacing: 2) {
             Text(entry.title).font(.headline)
             if let place = entry.place { Text(place).foregroundStyle(.secondary) }
+            if let purpose = entry.purpose { Text(purpose).fixedSize(horizontal: false, vertical: true) }
             HStack(spacing: 5) {
               Image(systemName: entry.statusSymbol).font(.caption.weight(.bold))
               Text(entry.status)
@@ -53,7 +54,7 @@ struct EntryDetails: View {
         }
         Facts("Who", [
           ("Caller", entry.caller), ("Program", entry.client?.app), ("Agent", entry.agent),
-          ("Session", entry.client?.session), ("User", entry.client?.user),
+          ("Session", entry.client?.session), ("Conversation", conversation), ("User", entry.client?.user),
         ], note: whoNote, agent: entry.agent)
         Facts("From", [
           ("Computer", entry.client?.host), ("Folder", entry.client?.cwd ?? entry.process?.cwd),
@@ -78,6 +79,10 @@ struct EntryDetails: View {
   private func link(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
     Button(action: action) { Label(title, systemImage: symbol).lineLimit(1).truncationMode(.middle) }
       .buttonStyle(.link).font(.callout)
+  }
+  /// Without a name of its own, a session is the conversation.
+  private var conversation: String? {
+    entry.client?.conversation == entry.client?.session ? nil : entry.client?.conversation
   }
   private var interface: String {
     switch entry.client?.via {

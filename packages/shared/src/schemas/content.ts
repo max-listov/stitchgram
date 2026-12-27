@@ -1,6 +1,16 @@
 import { z } from 'zod';
 import { archiveInputSchema } from './archive';
-import { base, channel, dir, id, messageIds, ok, parseMode } from './common';
+import {
+  base,
+  channel,
+  dir,
+  id,
+  messageIds,
+  ok,
+  operationInputs,
+  parseMode,
+  time,
+} from './common';
 import { eventControlInput, eventFlushOutput, eventStatusOutput } from './events';
 
 const directory = z.strictObject({ dir });
@@ -13,7 +23,7 @@ const savedArchive = directory.extend({
     ),
 });
 /** Consumer folders, archives and durable events: data that lives outside Telegram. */
-export const contentInputs = {
+export const contentInputs = operationInputs({
   eventsStatus: eventControlInput,
   eventsFlush: eventControlInput,
   sendFolder: base.extend({ dir, parseMode }),
@@ -23,7 +33,23 @@ export const contentInputs = {
     messageId: id.optional(),
     parseMode,
   }),
+  saveHistory: base
+    .extend({
+      since: time.describe('The first moment of the period'),
+      until: time
+        .optional()
+        .describe('The moment after the period. Without it, everything up to now'),
+      file: dir.describe('Absolute path of a new JSON file'),
+      offsetId: id
+        .optional()
+        .describe('nextOffsetId of an earlier call that did not reach the first moment'),
+    })
+    .refine(
+      (p) => p.until === undefined || Date.parse(p.since) < Date.parse(p.until),
+      'until must be later than since',
+    ),
   downloadMedia: base.extend({ messageIds, dir }),
+  transcribeMessages: base.extend({ messageIds }),
   savePost: base.extend({ messageIds, dir }),
   syncMeta: base.extend({ dir }),
   scrapeChannel: base.extend({ dir, sinceId: id.optional() }),
@@ -32,8 +58,9 @@ export const contentInputs = {
   verifyArchive: directory,
   archiveComments: savedArchive,
   transcribeArchive: directory.extend({ videoIds: z.array(id).optional() }),
-};
+});
 
+const savedMessage = z.object({ id, date: z.iso.datetime() }).nullable();
 const publishResult = z.object({
   ok,
   action: z.string(),
@@ -63,6 +90,48 @@ export const contentOutputs = {
   eventsFlush: eventFlushOutput,
   sendFolder: publishResult,
   editFolder: publishResult,
+  saveHistory: z.object({
+    ok,
+    file: z.string(),
+    messages: z.number().int().nonnegative(),
+    first: savedMessage.describe('The oldest saved message'),
+    last: savedMessage.describe('The newest saved message'),
+    complete: z
+      .boolean()
+      .describe(
+        'true only when nothing of the period is left: the file has all of it, or all that is older than offsetId',
+      ),
+    nextOffsetId: id
+      .nullable()
+      .describe(
+        'Set when complete is false: save the older part to another file with this offsetId',
+      ),
+  }),
+  transcribeMessages: z.object({
+    ok,
+    failed: z.number().int().nonnegative(),
+    results: z.array(
+      z.discriminatedUnion('status', [
+        z.object({
+          id,
+          status: z.literal('done'),
+          text: z.string(),
+          engine: z.string(),
+        }),
+        z.object({
+          id,
+          status: z.literal('error'),
+          error: z.enum([
+            'MESSAGE_NOT_FOUND',
+            'NO_SOUND',
+            'MEDIA_UNAVAILABLE',
+            'TRANSCRIPTION_EMPTY',
+            'TRANSCRIPTION_FAILED',
+          ]),
+        }),
+      ]),
+    ),
+  }),
   downloadMedia: z.object({
     ok,
     media: z.number().int(),

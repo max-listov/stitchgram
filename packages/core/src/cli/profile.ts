@@ -1,8 +1,8 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { accountName } from '@stitchgram/shared';
-import { createCliProfileStore } from 'stitchkit/cli';
+import { createCliProfileStore, profileServers } from 'stitchkit/cli';
 import { z } from 'zod';
+import { profilesFolder } from '../core/paths';
+
 export const profileSchema = z.strictObject({
   url: z.url(),
   token: z.string(),
@@ -15,7 +15,22 @@ export const cliGlobals = z.object({
   timeoutMs: z.number().int().positive().optional(),
   account: accountName.optional(),
 });
-export function profileStore(directory = join(homedir(), '.config/stitchgram/profiles')) {
+/** `setup` writes this one for the service of this computer. */
+const LOCAL = 'local';
+type ProfileStore = ReturnType<typeof profileStore>;
+/** Several profiles are no question while one of them is this computer's. */
+const defaultName = (store: ProfileStore) =>
+  store.getDefault() ?? (store.list().includes(LOCAL) ? LOCAL : undefined);
+/** The profile of a call that names none. */
+export const chosenProfile = (store: ProfileStore, name?: string) =>
+  store.resolve(name ?? defaultName(store));
+/** The services that this computer has a profile for. A key is looked at only for being there. */
+export const knownServers = (store: ProfileStore) =>
+  profileServers(
+    { ...store, getDefault: () => defaultName(store) },
+    { url: ({ url }) => url, key: ({ token }) => token },
+  );
+export function profileStore(directory = profilesFolder()) {
   return createCliProfileStore({
     directory,
     schema: profileSchema,

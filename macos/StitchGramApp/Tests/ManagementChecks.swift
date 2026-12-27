@@ -45,7 +45,7 @@ extension Checks {
     signIn.answer("secret")
     await reaches("the service runs") { $0 == .done(name: "Emma Miller (@emmamiller_demo)") }
 
-    let broken = SignIn(.setup, at: .init(program: URL(filePath: "/usr/bin/false")))
+    let broken = SignIn(.setup, with: .init(name: "StitchGram", command: ["/usr/bin/false"]))
     broken.start()
     for _ in 0..<100 { if case .failed = broken.step { break }; try? await Task.sleep(for: .milliseconds(20)) }
     if case .failed = broken.step {} else { expect(false, "a program that ends early is a failure") }
@@ -67,30 +67,19 @@ extension Checks {
     expect(ServiceAccount.suggestion(taken: ["main"]) == "work" && ServiceAccount.suggestion(taken: ["main", "work", "personal", "account-2"]) == "account-3", "the suggested name is free")
   }
 
-  /// Which program the app starts, and what it makes of the answers.
-  static func tool() async throws {
+  /// Which program the app starts.
+  static func tool() {
     let home = URL(filePath: "/home/tester")
     let installed = "/home/tester/.local/bin/stitchgram"
-    func found(_ first: String, _ environment: [String: String] = [:]) -> Tool.Place? {
+    func found(_ first: String, _ environment: [String: String] = [:]) -> StitchProgram? {
       Tool.find(["ProgramArguments": [first], "EnvironmentVariables": environment], home: home)
     }
     expect(AppIdentity.versionText(tree: true).contains("DEV") && AppIdentity.versionText(tree: false) == AppIdentity.version, "only a build of the tree is called DEV")
-    expect(Tool.find(nil, home: home)?.program.path == installed, "without a service the installed program sets it up")
-    expect(found(installed) == .init(program: URL(filePath: installed)), "an older installed service is managed")
+    expect(Tool.find(nil, home: home)?.command == [installed], "without a service the installed program sets it up")
+    expect(found(installed)?.command == [installed], "an older installed service is managed")
     expect(found("/opt/launcher") == nil, "an older service of a checkout is not mistaken for the installed program")
-    expect(found(installed, ["STITCHGRAM_PROGRAM": installed, "PATH": "/bin"])?.isSource == false, "an installed service can be updated")
-    let source = found("/opt/launcher", ["STITCHGRAM_PROGRAM": "/work/cli.ts", "PATH": "/opt/bun:/bin"])
-    expect(source == .init(program: URL(filePath: "/work/cli.ts"), path: "/opt/bun:/bin", isSource: true), "a checkout names its program and its PATH")
-
-    let shown = Tool.refusal(Data("noise\n{\n  \"error\": \"X\",\n  \"details\": { \"message\": \"No.\" },\n  \"_hint\": \"Do this.\"\n}\n".utf8))
-    expect(shown == "No. Do this.", "a refusal keeps its reason and its advice")
-    expect(!Tool.refusal(Data("panic: secret".utf8)).contains("secret"), "an unknown output is not shown")
-    let shell = Tool.Place(program: URL(filePath: "/bin/sh"))
-    let echoed = try await Tool.run(["-c", "cat; printf %s \"$0\""], input: Data("in ".utf8), at: shell)
-    expect(String(decoding: echoed, as: UTF8.self) == "in --json", "the input and the result pass through")
-    let long = try await Tool.run(["-c", "head -c 300000 /dev/zero; head -c 300000 /dev/zero >&2"], at: shell)
-    expect(long.count == 300_000, "a long answer does not block")
-    do { _ = try await Tool.run(["-c", "exit 3"], at: shell); expect(false, "a failed command throws") } catch { expect(error is AccessRefusal, "a failed command has a reason") }
+    let named = found("/opt/launcher", ["STITCHGRAM_PROGRAM": installed, "PATH": "/opt/tools:/bin"])
+    expect(named?.command == [installed] && named?.environment == ["PATH": "/opt/tools:/bin"], "a service behind its launcher names its program and its PATH")
 
     for good in ["http://127.0.0.1:3033", "https://example.com/base"] { expect(ConnectionSheet.url(good) != nil, "an address: \(good)") }
     for bad in ["", "example.com", "ftp://example.com", "https://user@example.com", "https://example.com?key=1", "https://"] { expect(ConnectionSheet.url(bad) == nil, "not an address: \(bad)") }
@@ -98,9 +87,9 @@ extension Checks {
   }
 
   /// The commands of the owner, played by the fixture program.
-  @MainActor static func management(_ store: ServiceStore, _ owner: Owner) async throws {
+  @MainActor static func management(_ store: ServiceStore, _ owner: StitchCheckOwner) async throws {
     expect(store.managesAccounts && !store.needsSetup, "the service of the fixture is managed")
-    owner.present = false
+    owner.agrees = false
     let asked = owner.asked.count
     expect(await cancelled { try await store.signOut("work") }, "without the owner nobody signs out")
     expect(await cancelled { _ = try await store.replaceOwnerKey() }, "without the owner the key stays")
@@ -108,15 +97,17 @@ extension Checks {
     expect(await cancelled { _ = try await store.installUpdate() }, "without the owner nothing is installed")
     expect(await cancelled { try await store.uninstall(signingOut: true) }, "without the owner nothing is removed")
     expect(owner.asked.count == asked + 5, "each of them asks")
-    owner.present = true
+    owner.agrees = true
     try await store.signOut("work")
     expect(try await store.replaceOwnerKey() == ["agent"] , "the other connections with the old key are named")
     expect(try await store.changePort(to: 4_000) == ["agent"], "the other connections with the old port are named")
     do { _ = try await store.changePort(to: 4_999); expect(false, "a used port is refused") } catch {
-      expect((error as? AccessRefusal)?.reason.contains("4999") == true, "the reason comes from the program")
+      expect((error as? StitchProgram.Refusal)?.reason.contains("4999") == true, "the reason comes from the program")
     }
     expect(try await store.checkForUpdate().action == "available", "a check only looks")
     expect(try await store.installUpdate().action == "updated", "an update is installed")
+    let service = store.localService
+    expect(service?.condition == .running && service?.statusFailure == nil && !store.isSilenceExpected, "afterwards the program says that the service runs: \(service?.statusFailure ?? "")")
 
     guard let local = store.profile else { return expect(false, "a connection is open") }
     do { try await store.save("copy", url: local.url, token: "wrong"); expect(false, "a wrong key is not saved") } catch {

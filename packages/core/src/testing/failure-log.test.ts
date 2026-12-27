@@ -17,7 +17,7 @@ import { environment } from '../env';
 import { serviceLogPath } from '../macos/service-log';
 import { MARKER, PHONE } from './failure-markers';
 
-/** One process like the service. launchd gives it an open umask and a log that an earlier version wrote. */
+/** One process like the service. launchd gives it an open umask and a log that everybody can read. */
 const home = mkdtempSync(join(tmpdir(), 'stitchgram-log-'));
 const path = serviceLogPath(home);
 const modeOf = (...parts: string[]) =>
@@ -26,7 +26,7 @@ let log = '';
 
 beforeAll(async () => {
   mkdirSync(join(path, '..'), { recursive: true });
-  writeFileSync(path, `06:00:00 inf peer resolved {"input":"${MARKER}"}\n`);
+  writeFileSync(path, '');
   chmodSync(path, 0o644);
   const output = openSync(path, 'a');
   const child = Bun.spawn(
@@ -172,10 +172,9 @@ test('the Telegram library speaks through the service log: waits, an ended sessi
 
 test('under an open umask the log, new files and new folders belong to the owner only', () => {
   expect([
-    modeOf('Library', 'Logs', 'stitchgram-service.log'),
+    modeOf('.local', 'state', 'stitchgram', 'service.log'),
     modeOf('made'),
     modeOf('made', 'file'),
   ]).toEqual(['600', '700', '600']);
-  expect(log).toStartWith('# StitchGram service log');
   expect(log).not.toContain('\0');
 });

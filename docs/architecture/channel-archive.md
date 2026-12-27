@@ -3,7 +3,7 @@ title: Channel archives
 description: Capture a channel, bring the archive up to date with edits, deletions and new messages, and verify each original.
 status: active
 created: 2026-12-12 11:40 +04:00
-updated: 2026-12-22 17:41 +04:00
+updated: 2026-12-26 17:35 +04:00
 type: architecture
 ---
 
@@ -117,7 +117,7 @@ The pass considers saved messages with a positive `raw.replies.replies` count. T
 
 ## Local transcription
 
-Transcription is optional. The service host needs a `transcribe` executable on its path. Run this pass only for content you have permission to process.
+Transcription is optional. The service host needs a `transcribe` executable on its path. Run this pass only for content you have permission to process. For single messages without an archive, use [`transcribeMessages`](account-operations.md#read-voice-messages).
 
 ```sh
 stitchgram transcribeArchive --profile local --dir "$ARCHIVE_DIR" --json

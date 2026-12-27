@@ -4,8 +4,8 @@ import { notUsable, refusal } from '../core/errors';
 import { externalPath } from '../core/paths';
 import { requireOwnMessages } from '../telegram/chat';
 import { invokeTelegramEffect } from '../telegram/effect';
+import { chatMessagesJson } from '../telegram/messages';
 import { peer } from '../telegram/peer';
-import { messageJson } from '../telegram/posts';
 import { outboundPeer } from '../telegram/send-policy';
 import type { OperationInput, OperationsOf } from './operations';
 
@@ -143,8 +143,12 @@ export function sendService(
       return { ok: true };
     },
     async listScheduled(p) {
-      const messages = await client.getScheduledMessages(await peer(client, p.channel));
-      return { ok: true, messages: messages.map(messageJson) };
+      const entity = await peer(client, p.channel);
+      const messages = await client.getScheduledMessages(entity);
+      return {
+        ok: true,
+        messages: await chatMessagesJson(client, entity, messages, p.raw),
+      };
     },
     async deleteScheduled(p) {
       const inputPeer = await client.getInputEntity(await peer(client, p.channel));

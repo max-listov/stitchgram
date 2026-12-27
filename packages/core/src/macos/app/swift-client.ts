@@ -12,8 +12,11 @@ import {
   telegramConnection,
   testAdminContract,
   testGrant,
+  windowContract,
+  windowPlace,
 } from '@stitchgram/shared';
 import { generateSwiftSDK } from 'stitchkit/server';
+import { ownerAsksContract } from '../../access/owner-asks';
 
 /** The app's network client, by file name. It is generated at build time, so it cannot drift from the contract. */
 export function swiftClient(): Record<string, string> {
@@ -30,6 +33,8 @@ export function swiftClient(): Record<string, string> {
         operations: ['issue', 'update', 'revoke', 'decide'],
       },
       recipients: { contract: recipientsContract, operations: ['add', 'note', 'remove'] },
+      owner: { contract: ownerAsksContract },
+      window: { contract: windowContract, operations: ['asks', 'tell'] },
     },
     // The app uses these types by name.
     schemas: {
@@ -41,8 +46,10 @@ export function swiftClient(): Record<string, string> {
       sessionProblem,
       telegramConnection,
       testGrant,
+      windowPlace,
     },
-    hashable: false,
     ownerCheck: true,
+    // A question to the owner comes on the socket of the service on this Mac.
+    unixSocket: true,
   });
 }

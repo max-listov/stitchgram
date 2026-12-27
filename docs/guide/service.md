@@ -3,7 +3,7 @@ title: Install and run the service
 description: Install StitchGram, sign in to Telegram, keep the service running on macOS or Linux and give each client its own profile.
 status: active
 created: 2026-12-22 17:11 +04:00
-updated: 2026-12-23 09:25 +04:00
+updated: 2026-12-26 15:13 +04:00
 type: guide
 ---
 
@@ -15,9 +15,15 @@ type: guide
 curl -fsSL https://github.com/max-listov/stitchgram/releases/latest/download/install.sh | sh
 ```
 
-The [script](../../scripts/install.sh) checks the signature of the release, downloads one file for this computer, compares it with its checksum and puts it in `~/.local/bin/stitchgram`. It needs no root access and no Bun. Then it starts `stitchgram setup`. A damaged or missing file changes nothing.
+The script checks the signature of the release, downloads one file for this computer, compares it with its checksum and puts it in `~/.local/bin/stitchgram`. It needs no root access and no Bun. Then it starts `stitchgram setup`. A damaged or missing file changes nothing.
 
-The same command updates StitchGram. A service that was running continues with the new version. If the new version does not start, the previous one returns.
+The same command updates StitchGram. A service that was running continues with the new version. A service that you stopped stays stopped. If the new version does not start, the previous one returns by itself. To go back later without a network, run:
+
+```sh
+sh ~/.local/share/stitchgram/program/install.sh --previous
+```
+
+The folder `~/.local/share/stitchgram/program` belongs to the installer. It keeps the previous version there.
 
 | Computer | Build |
 | --- | --- |
@@ -38,13 +44,23 @@ sh release/install.sh --from release --json
 | `--from <folder>` | Read the release from this folder. Every file of it must be intact. |
 | `--version <X.Y.Z>` | Install exactly this version. |
 | `--pubkey <file>` | Check the signature with this Ed25519 public key (PEM) instead of the key in the script. |
-| `--json` | End with one line: `tool`, `action` (`installed`, `updated` or `noop`), `fromVersion` and `toVersion`. |
+| `--previous` | Return to the version before this one. A second time goes forward again. |
+| `--json` | End with one line: `tool`, `action` (`installed`, `updated`, `returned` or `noop`), `fromVersion` and `toVersion`. |
 
 The signature check uses OpenSSL 3 or Perl, and macOS includes Perl. On a computer with neither the script refuses.
 
 With `--from` or `--json` the script does not start the setup, so run `stitchgram setup` next. The same version changes nothing. An older version and a second installation at the same time are refused. The exit code is 0 when it is done, 1 after an error, 2 when a rule refuses and 3 when the release is missing or does not match. The last line on stderr gives the reason.
 
 `stitchgram status --brief --json` prints one line in every state, also before the setup. `daemonState` is `unconfigured`, `stopped` or `running`. `daemonVersion` is the version of the running process. `ownInstallation` is false when the service of this computer belongs to another installation.
+
+| Field | What it tells |
+| --- | --- |
+| `build` | `kind` is `release`, or `development` for a build from a working tree. A program also has the `commit` and the time `at` of its build |
+| `servers` | The saved profiles: `name`, `url`, and `key`, which is `kept`, `absent` or `unknown`. `selected` marks the one that a command uses when you name none |
+| `mcp` | The MCP address of each of those services |
+| `problem` | What could not be read, in one sentence. It is absent when all is well |
+
+The command asks only the service of this computer, the exit code is 0 in every state, and the answer contains no key, token or phone number. It does not say whether a service accepts the key.
 
 ## Set up
 
@@ -81,7 +97,15 @@ If Telegram does not confirm the end of a session, it stays saved here and the c
 
 After `rotate_key` and `change_port` the answer names the profiles of this computer that still have the previous key or port. Other computers and MCP clients need the new one too. If `API_PORT` is set in the environment, change the port there. `update` runs the [installer](#install) that the program carries, with the same signature check. A checkout updates with Git instead. Keys for chats and bots stay valid. An installed program keeps its state in `~/.config/stitchgram/`: configuration in `.env`, the operator key and profiles. All of these files are private. [The session](../architecture/stitchkit-foundation.md#where-the-session-is-kept) is in the login keychain on macOS and in the same folder on Linux.
 
-The setup writes `.env`. These lines are optional, and the service reads them when it starts:
+The setup writes `.env`. Service settings (`log-level`, `api-host`, `api-port`) can be inspected and changed with `stitchgram settings`:
+
+```sh
+stitchgram settings
+stitchgram settings log-level debug --why "Investigate reconnect"
+stitchgram settings log-level --reset --why "Back to normal"
+```
+
+The command validates the value, writes `~/.config/stitchgram/settings.json`, logs the change in `~/.local/state/stitchgram/settings-journal.json`, and confirms the change by reading it back through the same service readers. These `.env` lines remain supported when set:
 
 | Setting | Effect |
 | --- | --- |
@@ -89,7 +113,7 @@ The setup writes `.env`. These lines are optional, and the service reads them wh
 | `API_HOST` | The address, usually `127.0.0.1`. Any other address opens the service to other computers and needs `API_AUTH_TOKEN`. |
 | `API_AUTH_TOKEN` | [Your own operator key](#profiles) |
 
-**On macOS** launchd runs the program, and the log is `~/Library/Logs/stitchgram-service.log`. Only you can read it, and it stays below 5 MB. **On Linux** the user's systemd manager runs `~/.config/systemd/user/stitchgram.service`, and the log is in `journalctl --user -u stitchgram`. The setup asks systemd to keep the service after logout. If the system refuses, the setup says so and prints the command.
+**On macOS** launchd runs the program, and the log is `~/.local/state/stitchgram/service.log`. Only you can read it, and it stays below 5 MB. **On Linux** the user's systemd manager runs `~/.config/systemd/user/stitchgram.service`, and the log is in `journalctl --user -u stitchgram`. The setup asks systemd to keep the service after logout. If the system refuses, the setup says so and prints the command.
 
 A computer has one background service. An installation refuses to change the service of another one.
 
@@ -129,21 +153,22 @@ sudo userdel --remove stitchgram
 
 ## Run from the source
 
-Use Bun from the repository root. The [package manifest](../../package.json) records its version. On macOS the background service of a checkout also needs a `Developer ID Application` identity in the login keychain, which comes with a paid Apple developer account. Without one, use the installed program, or `bun run start` in a terminal.
+Use Bun from the repository root. The [package manifest](../../package.json) records its version. On macOS `setup` and `service:install` also need Swift and a `Developer ID Application` identity in the login keychain, which comes with a paid Apple developer account. Without one, use the program of a release.
 
 ```sh
 bun install --frozen-lockfile
 bun run setup
-bun run build:cli && export PATH="$PWD/dist:$PATH"
 ```
 
-A checkout keeps its configuration in its own root. You can prepare `.env` from the [example](../../.env.example) yourself. Building the CLI and reading help require no Telegram credentials.
+**On macOS** a checkout builds the same signed program as a release and installs it to `~/.local/bin/stitchgram`. The program is the service. It keeps its configuration in `~/.config/stitchgram`, so a release and a checkout can replace each other without a new sign-in. After an edit, run `bun run service:install` again. Use `stitchgram` for every command that signs in, signs out or changes the key or the port: `bun run cli` refuses them, because the keychain gives the session only to the program that saved it.
 
-The commands of the program run from the source through `bun run cli`, for example `bun run cli login`. The scripts below manage the service of the checkout.
+**On Linux** the service runs the sources with Bun, and the checkout keeps its configuration in its own root. The commands of the program run through `bun run cli`, for example `bun run cli login`. To have a `stitchgram` command, run `bun run build:cli && export PATH="$PWD/dist:$PATH"`.
+
+You can prepare `.env` from the [example](../../.env.example) yourself. Building the CLI and reading help require no Telegram credentials.
 
 ```sh
 bun run start              # run in this terminal
-bun run service:install    # install, start and wait until it is ready
+bun run service:install    # build on macOS, install, start and wait until it is ready
 bun run service:status     # state, process and log
 bun run service:restart    # finish open operations, then start again
 bun run service:verify     # check the process, its start at boot, and authorized and refused requests
@@ -151,9 +176,22 @@ bun run service:stop
 bun run service:uninstall  # configuration, session, profiles and journal stay
 ```
 
-On macOS a checkout runs through a signed launcher, `~/.local/libexec/StitchGram Service.app` (`com.stitchgram.service`). `service:install` moves a service that an earlier version put into `~/Applications`. `-- --identity <sha1|name>` selects one of several signing identities. `service:verify` also checks the signature and the icon. With `-- --login-item` it checks the login item too, and macOS asks for an administrator password to read it. Add `-- --remove-app` to `service:uninstall` to remove the launcher.
+The list of processes on a Mac shows these names:
 
-Every way to start refuses a second process when another listener holds the port. Every service has 25 seconds for a clean stop.
+| Name | What it is |
+| --- | --- |
+| `StitchGram` | The optional app |
+| `stitchgram-launcher` | Starts the service for launchd and gives it its name and icon in macOS |
+| `stitchgram-service` | The service |
+| `stitchgram-guard` | Ends a command when the service ends |
+
+Up to version 0.7.4 the service of a checkout ran in Bun and kept its configuration in the checkout. The next `bun run service:install` moves the configuration and the sessions to `~/.config/stitchgram`. The checkout keeps its copies until the new service is ready. When both folders have a different configuration, nothing changes.
+
+When a new build does not become ready, `service:install` puts the previous program and its service back and ends with an error. The log has the reason.
+
+`-- --identity <sha1|name>` selects one of several signing identities. `service:verify` finds the service by the name of its process, and also checks the signature and the icon. With `-- --login-item` it checks the login item too, and macOS asks for an administrator password to read it. Add `-- --remove-app` to `service:uninstall` to remove the launcher.
+
+Every way to start refuses a second process when another listener holds the port. That process ends before it opens the data or connects to Telegram. Every service has 25 seconds for a clean stop.
 
 ## See what happens
 

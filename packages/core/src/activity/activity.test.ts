@@ -25,6 +25,7 @@ import { telegramSurface } from '../server/surface';
 import type { WatchConfig } from '../telegram/watch-config';
 import { testingServices } from '../testing/service';
 import { TestStore } from '../testing/store';
+import { appWindow } from '../window/window';
 import { describeCall } from './classify';
 import { activityJournal, observeConnection } from './journal';
 import { journalTarget } from './names';
@@ -105,7 +106,11 @@ function fixture(identify?: Parameters<typeof activityJournal>[0]['identify']) {
         store,
         account: () => ({ name: 'main', peers }),
         grant: (id) => grants.get(id),
-        chatKey: (id) => ({ id, name: 'none' }),
+        chatKey: (id) => ({
+          id,
+          name: 'none',
+          chats: [{ id: '-100999', title: 'Harbour News', username: null }],
+        }),
         identify,
       }),
       store,
@@ -141,6 +146,7 @@ function fixture(identify?: Parameters<typeof activityJournal>[0]['identify']) {
           },
         },
       }),
+      window: appWindow({ store, approvals: () => [] }),
     },
   );
   const server = createServer({
@@ -248,6 +254,11 @@ test('new operations name their method, action and chat, and never an invite, a 
     kind: 'read',
     target: null,
   });
+  expect(describeCall('key', 'withdraw', request)).toMatchObject({
+    service: 'key',
+    kind: 'access',
+    target: null,
+  });
   expect(describeCall('keys', 'decide', { ...request, allow: true })).toMatchObject({
     service: 'keys',
     kind: 'access',
@@ -261,12 +272,16 @@ test('new operations name their method, action and chat, and never an invite, a 
     kind: 'read',
     action: null,
   });
+  expect(
+    describe('transcribeMessages', { channel: '-1', messageIds: [1, 2] }),
+  ).toMatchObject({ kind: 'local', target: '-1', items: 2 });
   for (const [operation, input] of [
     ['joinChat', { invite: TEXT }],
     ['createInviteLink', { channel: '-1', title: TEXT }],
     ['sendPoll', { channel: '-1', question: TEXT, options: [TEXT] }],
     ['updateChat', { channel: '-1', title: TEXT }],
     ['findChats', { query: TEXT }],
+    ['saveHistory', { channel: '-1', since: TEXT, file: `/data/${TEXT}.json` }],
     ['callApi', { method: 'messages.SendMessage', params: { message: TEXT } }],
     ['setMember', { channel: '-1', user: TEXT, action: 'add' }],
   ] as const)
@@ -436,6 +451,7 @@ test('a caller shows the agent of its last call', () => {
     user: null,
     harness: null,
     session: 'desk:a',
+    conversation: null,
     cwd: null,
   };
   for (const harness of ['Codex', 'Claude Code']) {
@@ -479,6 +495,41 @@ test('an unlabelled local call is traced to the process that owns the connection
   expect(all()[0]?.process?.cwd).toEndWith(cwd.split('/').at(-1) ?? '?');
   expect(JSON.stringify(all())).not.toContain(SECRET);
 }, 15_000);
+
+const from = (conversation: string) => ({
+  [clientOriginHeader]: encodeClientOrigin({
+    app: 'stitchgram',
+    via: 'cli',
+    session: 'desk:runner',
+    conversation,
+  }),
+});
+
+test('a call keeps its conversation and its purpose, and both can be searched', async () => {
+  const { post, mcp, all } = fixture();
+  const read = { channel: '@fixture_news', messageIds: [1] };
+  await post(
+    '/getMessages',
+    { ...read, purpose: 'Look for the harbour date' },
+    from('a'),
+  );
+  await post('/getMessages', read, from('b'));
+  await mcp('getMessages', { ...read, purpose: 'Check the answer' });
+  expect(all().map(({ purpose, client }) => [purpose, client?.conversation])).toEqual([
+    ['Check the answer', undefined],
+    [null, 'b'],
+    ['Look for the harbour date', 'a'],
+  ]);
+  const found = async (query: object) =>
+    activityPage.parse(await (await post('/activity/list', query)).json()).total;
+  expect(await found({ conversation: 'a' })).toBe(1);
+  expect(await found({ conversation: 'c' })).toBe(0);
+  expect(await found({ search: 'harbour date' })).toBe(1);
+  // A purpose is one phrase. A longer text is refused and does not enter the journal.
+  const long = 'x'.repeat(161);
+  expect((await post('/getMessages', { ...read, purpose: long })).status).toBe(400);
+  expect(all()[0]).toMatchObject({ outcome: 'refused', purpose: null });
+});
 
 test('the live feed pushes a new entry and rejects other credentials', async () => {
   const { server, post } = fixture();
@@ -530,6 +581,7 @@ const start = (over: Partial<ActivityStart> = {}): ActivityStart => ({
   principal: 'operator',
   grant: null,
   key: null,
+  purpose: null,
   target: null,
   targetTitle: null,
   items: null,
@@ -701,6 +753,7 @@ test('the journal opens on one caller or one chat, whatever name the call used',
     host: null,
     user: null,
     harness: null,
+    conversation: null,
     cwd: null,
   };
   for (const target of targets) {

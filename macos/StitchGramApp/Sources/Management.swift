@@ -37,10 +37,16 @@ extension ServiceStore {
   private struct Others: Decodable { let otherProfiles: [String] }
 
   /// The service pauses during these commands, so its silence is expected.
-  private func manage(_ arguments: [String], input: Data? = nil) async throws -> Data {
-    stoppedByOwner = true
-    defer { connect() }
-    return try await Tool.run(arguments, input: input)
+  private func manage(_ arguments: [String]) async throws -> Data {
+    guard let service = localService else { throw Tool.missing }
+    defer { feed.start() }
+    return try await service.expectSilence { try await Tool.run(arguments) }
+  }
+  /// Starts, stops or restarts the service.
+  func change(_ action: StitchService.Action) async throws {
+    guard Tool.invented == nil else { throw AccessRefusal(reason: "This service is invented, so nothing can stop it.") }
+    guard let service = localService else { throw Tool.missing }
+    try await service.perform(action)
   }
 
   func signOut(_ account: String) async throws {
@@ -92,6 +98,6 @@ extension ServiceStore {
   }
   func forget(_ profile: Profile) async throws {
     _ = try await Tool.run(["remove_profile", "--name", profile.name, "--confirm"])
-    if profile == self.profile { select("local") } else { connect() }
+    if profile == self.profile { select("local") } else { feed.start() }
   }
 }

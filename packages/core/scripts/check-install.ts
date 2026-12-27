@@ -54,6 +54,11 @@ for (const production of [false, true]) {
         ...(production ? ['--production'] : []),
       ],
       ['bun', 'test', 'packages/core/src/server/surface.test.ts'],
+      // Every module that the program can load, also those that no test here loads.
+      [
+        ...['bun', 'build', 'packages/core/src/cli/index.ts', '--target', 'bun'],
+        ...['--external', '*.webp', '--outdir', join(dir, 'built')],
+      ],
     ]) {
       const run = Bun.spawn(cmd, { cwd: dir, stdout: 'pipe', stderr: 'pipe' });
       const [stdout, stderr, exit] = await Promise.all([

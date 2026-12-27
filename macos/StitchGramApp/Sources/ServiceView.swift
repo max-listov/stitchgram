@@ -40,10 +40,10 @@ struct ServiceView: View {
           } label: { Text("macOS does not open this app at login").foregroundStyle(.orange) }
         }
         if let loginFailure { FailureLine(text: loginFailure) }
-        Toggle("Notify about problems", isOn: Binding(get: { store.notifier.isOn }, set: { store.notifier.set($0) }))
-        if store.notifier.isOn, store.notifier.isBlocked {
+        Toggle("Notify about problems", isOn: Binding(get: { store.notifier.notifications.isOn }, set: { store.notifier.notifications.set($0) }))
+        if store.notifier.notifications.isOn, store.notifier.notifications.isBlocked {
           LabeledContent {
-            Button("Open Settings") { Notifier.openSettings() }
+            Button("Open Settings") { StitchNotifications.openSettings() }
           } label: { Text("macOS does not show notifications of this app").foregroundStyle(.orange) }
         }
       } header: { Text("App") } footer: {
@@ -58,7 +58,7 @@ struct ServiceView: View {
   /// Both switches can also change in System Settings.
   private func refresh() {
     login.refresh()
-    store.notifier.refresh()
+    store.notifier.notifications.refresh()
   }
 
   private func setLogin(_ on: Bool) {

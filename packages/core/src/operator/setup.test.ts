@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { readAccounts } from '../accounts/config';
 import { accountSessions } from '../core/session';
-import type { ServiceManager } from '../host/manager';
+import type { ServiceManager } from '../host/managed';
 import {
   appConversation,
   type Conversation,
@@ -56,11 +56,15 @@ function manager(state: { running: boolean }, calls: string[]): ServiceManager {
     },
     restart: note('restart', true),
     stop: note('stop', false),
-    uninstall: note('uninstall', false),
+    async uninstall() {
+      await note('uninstall', false)();
+      return { serviceRemoved: true };
+    },
     status: async () => ({
       installed: state.running,
       running: state.running,
       startsAtBoot: true,
+      unfinished: false,
     }),
   };
 }
@@ -345,7 +349,12 @@ test('a sign-in starts an installed service that could not run', async () => {
   const calls: string[] = [];
   const crashing = {
     ...manager({ running: false }, calls),
-    status: async () => ({ installed: true, running: false, startsAtBoot: true }),
+    status: async () => ({
+      installed: true,
+      running: false,
+      startsAtBoot: true,
+      unfinished: false,
+    }),
   };
   await login(installation({ manager: crashing }));
   expect(calls).toEqual(['stop', 'install']);

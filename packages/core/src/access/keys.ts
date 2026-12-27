@@ -1,6 +1,7 @@
 import { type ChatKeyChat, keyContract, keysContract } from '@stitchgram/shared';
 import type { RuntimeContext } from 'stitchkit/contract';
 import { AppError, implement, type ServiceDef } from 'stitchkit/server';
+import type { CallOrigin } from '../activity/journal';
 import { bareName, type KnownPeer, type KnownPeers } from '../activity/peers';
 import type { OperationRunner } from '../service/invoke';
 import { SERVICE_CHAT } from '../telegram/service-chat';
@@ -20,6 +21,25 @@ export interface KeysSource {
   call(operation: string, ctx: RuntimeContext): Promise<unknown>;
   wait: OperationRunner;
   trusted?: typeof fromOwnerApp;
+}
+
+/** Decisions that this service makes itself after it has heard the owner. No request can say that about itself. */
+const heard = new WeakSet<RuntimeContext>();
+/** The call of `keys.decide` for a decision that did not come from the app. */
+export function heardDecision(
+  input: { id: string; allow: boolean },
+  process: NonNullable<CallOrigin['process']> | null,
+): RuntimeContext {
+  const origin: CallOrigin = { client: null, peer: null, process };
+  const ctx: RuntimeContext = {
+    params: undefined,
+    input,
+    source: 'http',
+    principal: { kind: 'operator' },
+    origin,
+  };
+  heard.add(ctx);
+  return ctx;
 }
 
 /** `keys` belongs to the owner, `key` to whoever holds one. */
@@ -91,9 +111,11 @@ export function keyServices(source: KeysSource): { keys: ServiceDef; key: Servic
         return { ok: true };
       },
       approvals: ({ input }) => store.approvals(input.decided),
-      decide: async ({ input, req }) => {
+      decide: async (ctx) => {
+        const { input, req } = ctx;
         // Every agent can hold the operator key. On a Mac the owner proves the decision with the installed app.
-        if (process.platform === 'darwin') await requireOwnerApp(req, source.trusted);
+        if (process.platform === 'darwin' && !heard.has(ctx))
+          await requireOwnerApp(req, source.trusted);
         return input.allow
           ? runApproved(store, input.id, source.call)
           : store.decide(input.id, false).approval;
@@ -112,6 +134,10 @@ export function keyServices(source: KeysSource): { keys: ServiceDef; key: Servic
             ctx.signal ?? ctx.req?.signal,
           );
         return store.own(keyId, id);
+      },
+      withdraw: (ctx) => {
+        store.withdraw(holder(ctx), ctx.input.id);
+        return { ok: true };
       },
     }),
   };

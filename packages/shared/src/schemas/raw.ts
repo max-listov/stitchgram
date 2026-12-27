@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { confirm, ok } from './common';
+import { confirm, ok, operationInputs } from './common';
 
 const method = z
   .string()
@@ -11,9 +11,9 @@ const params = z
   .describe(
     'Method fields. Peers are names or numeric IDs, long numbers are strings, bytes are base64, nested objects carry their type in _.',
   );
-export const rawInputs = {
+export const rawInputs = operationInputs({
   readApi: z.strictObject({ method, params }),
   callApi: z.strictObject({ method, params, confirm }),
-};
+});
 const result = z.object({ ok, method: z.string(), result: z.json() });
 export const rawOutputs = { readApi: result, callApi: result };

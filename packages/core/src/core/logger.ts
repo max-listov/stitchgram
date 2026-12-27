@@ -1,17 +1,15 @@
-import { environment } from '../env';
+import { effectiveLogLevel, type LogLevel } from './settings';
 
-type Level = 'debug' | 'info' | 'warn' | 'error';
+const LEVELS: Record<LogLevel, number> = { debug: 0, info: 1, warn: 2, error: 3 };
 
-const LEVELS: Record<Level, number> = { debug: 0, info: 1, warn: 2, error: 3 };
-
-const COLORS: Record<Level, string> = {
+const COLORS: Record<LogLevel, string> = {
   debug: '\x1b[90m',
   info: '\x1b[36m',
   warn: '\x1b[33m',
   error: '\x1b[31m',
 };
 
-const LABELS: Record<Level, string> = {
+const LABELS: Record<LogLevel, string> = {
   debug: 'dbg',
   info: 'inf',
   warn: 'wrn',
@@ -22,10 +20,7 @@ const RESET = '\x1b[0m';
 const DIM = '\x1b[2m';
 const BOLD = '\x1b[1m';
 
-const wanted = environment.LOG_LEVEL ?? '';
-/** An unknown level means info. */
-const currentLevel =
-  Object.entries(LEVELS).find(([level]) => level === wanted)?.[1] ?? LEVELS.info;
+const currentLevel = LEVELS[effectiveLogLevel()];
 /** A file or a system journal gets plain text. */
 const paint = (style: string, text: string) =>
   process.stdout.isTTY ? `${style}${text}${RESET}` : text;
@@ -38,7 +33,7 @@ function ts(): string {
 }
 
 function fmt(
-  level: Level,
+  level: LogLevel,
   scope: string,
   msg: string,
   data?: Record<string, unknown>,
@@ -53,7 +48,7 @@ function fmt(
  */
 export function createLogger(scope: string) {
   const write =
-    (level: Level, print: (line: string) => void) =>
+    (level: LogLevel, print: (line: string) => void) =>
     (msg: string, data?: Record<string, unknown>) => {
       if (currentLevel <= LEVELS[level]) print(fmt(level, scope, msg, data));
     };

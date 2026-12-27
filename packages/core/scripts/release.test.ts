@@ -1,18 +1,19 @@
 import { afterAll, expect, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { product } from '@stitchgram/shared/product';
 import {
+  refuseBuildPath,
   sealInstallableRelease,
   verifyInstallableRelease,
 } from 'stitchdevkit/release/installable';
-import { refuseBuildPath } from './build-path';
+import { runTextCommand } from 'stitchkit/process';
+import { ProductBriefStatusSchema } from 'stitchkit/products';
+import { repositoryRoot } from '../src/core/paths';
 import { compileCli } from './compile-cli';
-import { releaseLicenses } from './licenses';
-import { notaryKey } from './notarize';
-import { LICENSES, programName, releaseAssets, systems } from './release-files';
+import { installer, product, release } from './installer';
+import { licenses } from './licenses';
 import { missingMachine } from './release-run';
 import { requireFreeOrSame, requirePublishedPeers, sdkSubject } from './sdk-release';
 
@@ -26,9 +27,25 @@ const folder = (name: string) => {
 
 test('the program does not name the computer of the build, and its licenses are complete', async () => {
   const outfile = join(folder('program'), 'stitchgram');
-  const inputs = await compileCli({ outfile });
-  expect(() => refuseBuildPath(outfile)).not.toThrow();
-  const text = releaseLicenses(inputs);
+  const inputs = await compileCli({ outfile, release: true });
+  const status = await runTextCommand({
+    executable: outfile,
+    args: ['status', '--brief', '--json'],
+    env: { HOME: folder('empty home') },
+    timeoutMs: 20_000,
+  });
+  expect(ProductBriefStatusSchema.parse(JSON.parse(status.stdout))).toMatchObject({
+    tool: 'stitchgram',
+    build: {
+      kind: 'release',
+      commit: expect.stringMatching(/^[0-9a-f]{40}$/),
+      at: expect.any(String),
+    },
+    servers: [],
+    mcp: [],
+  });
+  await refuseBuildPath({ path: outfile, folders: [homedir(), repositoryRoot] });
+  const text = await licenses(inputs);
   for (const name of [
     'StitchGram (MIT)',
     'teleproto ',
@@ -41,100 +58,35 @@ test('the program does not name the computer of the build, and its licenses are 
     expect(text).toContain(name);
 }, 60_000);
 
-test('a path of the build is found in both encodings, in a program and deep in an app', () => {
-  const secret = '/srv/fixture-builder/work';
-  for (const encoding of ['utf8', 'utf16le'] as const) {
-    const app = folder(`${encoding}.app/Contents/MacOS`);
-    const program = join(app, 'program');
-    writeFileSync(
-      program,
-      Buffer.concat([
-        Buffer.from([0, 1, 2]),
-        Buffer.from(`x${secret}/file.js`, encoding),
-        Buffer.from([0]),
-      ]),
-    );
-    expect(() => refuseBuildPath(program, [secret])).toThrow(
-      'contains a path of this computer',
-    );
-    expect(() => refuseBuildPath(join(root, `${encoding}.app`), [secret])).toThrow(
-      'contains a path of this computer',
-    );
-    expect(() => refuseBuildPath(program, ['/srv/someone-else'])).not.toThrow();
-  }
-});
-
-test('a package without a license text stops the release', () => {
-  const silent = folder('node_modules/silent');
-  writeFileSync(
-    join(silent, 'package.json'),
-    JSON.stringify({ name: 'silent', version: '1.0.0', license: 'MIT' }),
-  );
-  expect(() => releaseLicenses([join(silent, 'index.js')])).toThrow(
-    'silent 1.0.0 has no license text',
-  );
-  writeFileSync(join(silent, 'LICENSE'), 'The text of the license');
-  expect(releaseLicenses([join(silent, 'index.js')])).toContain(
-    'The text of the license',
-  );
-});
-
-test('the notary key is complete or absent', () => {
-  expect(notaryKey({})).toBeNull();
-  expect(() => notaryKey({ STITCHGRAM_NOTARY_KEY: '/key.p8' })).toThrow('together');
-  expect(
-    notaryKey({
-      STITCHGRAM_NOTARY_KEY: '/key.p8',
-      STITCHGRAM_NOTARY_KEY_ID: 'id',
-      STITCHGRAM_NOTARY_ISSUER: 'issuer',
-    }),
-  ).toEqual({ keyPath: '/key.p8', keyId: 'id', issuer: 'issuer' });
-});
-
-test('a complete release has the programs of every system', () => {
-  const set = folder('set');
-  expect(() => releaseAssets(set, false)).toThrow('0 of 4');
-  const [first, ...others] = systems;
-  if (!first) throw new Error('no systems');
-  writeFileSync(join(set, programName(first)), '');
-  expect(() => releaseAssets(set, false)).toThrow('0 SDK');
-  writeFileSync(join(set, 'stitchgram-sdk-1.2.3.tgz'), '');
-  expect(releaseAssets(set, false).map(({ name, kind }) => [name, kind])).toEqual([
-    [programName(first), 'program'],
-    ['stitchgram-sdk-1.2.3.tgz', 'sdk'],
-    [LICENSES, 'licenses'],
-  ]);
-  expect(() => releaseAssets(set, true)).toThrow('1 of 4');
-  for (const target of others) writeFileSync(join(set, programName(target)), '');
-  expect(releaseAssets(set, true)).toHaveLength(6);
-  writeFileSync(join(set, 'stitchgram-sdk-1.2.4.tgz'), '');
-  expect(() => releaseAssets(set, true)).toThrow('2 SDK');
-});
-
-test('the signature of a release covers its SDK', async () => {
+test('the signature of a release covers its SDK and its licenses', async () => {
   const set = folder('sealed');
-  for (const target of systems)
-    writeFileSync(join(set, programName(target)), programName(target));
-  const sdk = join(set, 'stitchgram-sdk-1.2.3.tgz');
-  for (const file of [sdk, join(set, LICENSES), join(set, 'install.sh')])
-    writeFileSync(file, 'fixture');
+  for (const system of installer.systems)
+    writeFileSync(join(set, installer.program.replace('{system}', system)), system);
+  for (const { name } of release.assets) writeFileSync(join(set, name), 'fixture');
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
   const signed = {
     ...product,
     publicKeys: { fixture: publicKey.export({ type: 'spki', format: 'pem' }).toString() },
   };
-  await sealInstallableRelease({
+  const { manifest } = await sealInstallableRelease({
     folder: set,
-    product: signed,
-    release: { version: '1.2.3', assets: releaseAssets(set, true) },
+    installer: { ...installer, product: signed },
+    release,
     privateKeys: [privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()],
   });
+  const kinds = manifest.assets.map(({ kind }) => kind);
+  expect(kinds.filter((kind) => kind === 'program')).toHaveLength(4);
+  expect(kinds).toEqual(expect.arrayContaining(['sdk', 'licenses']));
   await verifyInstallableRelease({ folder: set, product: signed });
   await expect(verifyInstallableRelease({ folder: set, product })).rejects.toThrow();
-  writeFileSync(sdk, 'changed');
-  await expect(
-    verifyInstallableRelease({ folder: set, product: signed }),
-  ).rejects.toThrow();
+  for (const { name } of release.assets) {
+    writeFileSync(join(set, name), 'changed');
+    await expect(
+      verifyInstallableRelease({ folder: set, product: signed }),
+    ).rejects.toThrow();
+    writeFileSync(join(set, name), 'fixture');
+  }
+  await verifyInstallableRelease({ folder: set, product: signed });
 });
 
 test('npm gets only the public archive of its own version, and an occupied version only with the same bytes', async () => {

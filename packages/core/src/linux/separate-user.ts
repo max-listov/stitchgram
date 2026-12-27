@@ -1,11 +1,17 @@
 import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { AppError } from 'stitchkit/contract';
-import { runNativeCommand } from 'stitchkit/process';
+import { runTextCommand } from 'stitchkit/process';
 import { z } from 'zod';
-import { SEPARATE_COMMAND, SEPARATE_HOME, SEPARATE_USER } from '../core/paths';
+import { foldersOf, SEPARATE_COMMAND, SEPARATE_HOME, SEPARATE_USER } from '../core/paths';
 
-const FOLDERS = ['.config/stitchgram', '.local/share/stitchgram'];
+const rootFolders = foldersOf('/');
+const CONFIG_DIR = relative('/', rootFolders.config);
+const DATA_DIR = relative('/', rootFolders.data);
+const STATE_DIR = relative('/', rootFolders.state);
+const FOLDERS = [CONFIG_DIR, DATA_DIR, STATE_DIR];
+/** What the installer keeps belongs to the program of one user, so it never moves. */
+const INSTALLER = 'program';
 const program = (home: string) => `${home}/.local/bin/stitchgram`;
 
 /** Another account of this computer. A command for it runs with its rights and none of the variables of root. */
@@ -19,23 +25,15 @@ export type Run = (
   command: Line,
 ) => Promise<{ exitCode: number | null; stdout: string; stderr: string }>;
 
-const runAsRoot: Run = async ([executable, ...args]) => {
-  const result = await runNativeCommand({
+const runAsRoot: Run = ([executable, ...args]) =>
+  runTextCommand({
     executable,
     args,
     envPolicy: 'ambient',
     ownerLoss: 'terminate',
     timeoutMs: 5 * 60_000,
-    capture: true,
-    maxOutputBytes: 1024 * 1024,
+    exitCodes: 'any',
   });
-  const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
-  return {
-    exitCode: result.exitCode,
-    stdout: text(result.stdout),
-    stderr: text(result.stderr),
-  };
-};
 /** Root opens the file, and the command only gets it as its input or output. */
 const reading = (file: string, line: Line): Line => [
   ...(['/bin/sh', '-c', 'file=$1; shift; exec "$@" <"$file"', 'sh', file] as const),
@@ -159,13 +157,13 @@ export async function separateUser({
       as(user, '/bin/sh', '-c', `umask 077 && cd "$HOME" && ${script}`, 'sh', ...args);
     const has = async (user: SystemUser, script: string) =>
       (await run(shell(user, script))).exitCode === 0;
-    if (await has(own, 'test -e .config/stitchgram/.env'))
+    if (await has(own, `test -e ${CONFIG_DIR}/.env`))
       throw failed(`${own.home} already has an account. Nothing was moved.`);
-    if (!(await has(from, 'test -e .config/stitchgram/.env')))
+    if (!(await has(from, `test -e ${CONFIG_DIR}/.env`)))
       throw failed(`${from.name} has no StitchGram account. Nothing was moved.`);
-    if (await has(from, 'grep -q "^API_AUTH_TOKEN=." .config/stitchgram/.env'))
+    if (await has(from, `grep -q "^API_AUTH_TOKEN=." ${CONFIG_DIR}/.env`))
       throw failed(
-        `Programs of ${from.name} could have read API_AUTH_TOKEN in ${from.home}/.config/stitchgram/.env. Remove that line first. The service then makes a new operator key.`,
+        `Programs of ${from.name} could have read API_AUTH_TOKEN in ${from.home}/${CONFIG_DIR}/.env. Remove that line first. The service then makes a new operator key.`,
       );
     const [before, after] = [program(from.home), target];
     await must(as(from, before, 'service', 'stop', '--json'));
@@ -176,7 +174,7 @@ export async function separateUser({
           archive,
           shell(
             from,
-            'mkdir -p .local/share/stitchgram && tar -c --exclude=.config/stitchgram/profiles --exclude=.config/stitchgram/operator.key .config/stitchgram .local/share/stitchgram',
+            `mkdir -p ${DATA_DIR} ${STATE_DIR} && tar -c --exclude=${CONFIG_DIR}/profiles --exclude=${CONFIG_DIR}/operator.key --exclude=${DATA_DIR}/${INSTALLER} --exclude=${STATE_DIR}/owner.sock ${FOLDERS.join(' ')}`,
           ),
         ),
       );
@@ -195,8 +193,10 @@ export async function separateUser({
       shell(
         from,
         `systemctl --user disable stitchgram.service && rm -f .config/systemd/user/stitchgram.service && systemctl --user daemon-reload &&
-        find .config/stitchgram -mindepth 1 -maxdepth 1 ! -name profiles -exec rm -rf {} + &&
-        rm -rf .config/stitchgram/profiles/local.json .local/share/stitchgram`,
+        find ${CONFIG_DIR} -mindepth 1 -maxdepth 1 ! -name profiles -exec rm -rf {} + &&
+        find ${DATA_DIR} -mindepth 1 -maxdepth 1 ! -name ${INSTALLER} -exec rm -rf {} + &&
+        rm -rf ${STATE_DIR} &&
+        rm -f ${CONFIG_DIR}/profiles/local.json`,
       ),
     );
   }

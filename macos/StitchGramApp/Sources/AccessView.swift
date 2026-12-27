@@ -16,6 +16,7 @@ struct AccessView: View {
     }
   }
   let store: ServiceStore
+  let navigation: Navigation
   let showActivity: (JournalScope) -> Void
   @State private var sheet: Sheet?
   @State private var revoking: Grant?
@@ -25,7 +26,10 @@ struct AccessView: View {
   var body: some View {
     Group {
       if let access = store.access {
-        TimelineView(.periodic(from: .now, by: 30)) { form(access, now: $0.date) }
+        ScrollViewReader { page in
+          TimelineView(.periodic(from: .now, by: 30)) { form(access, now: $0.date) }
+            .onChange(of: marked, initial: true) { if let marked { page.scrollTo(marked, anchor: .center) } }
+        }
       } else if let problem = store.accessProblem ?? store.problem {
         ContentUnavailableView(problem.title, systemImage: "key.slash", description: Text(problem.advice))
       } else {
@@ -65,6 +69,9 @@ struct AccessView: View {
     Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
   }
 
+  /// The write that somebody asked for, as long as it waits.
+  private var marked: String? { store.requests.first { $0.id == navigation.request }?.id }
+
   private func form(_ access: Access, now: Date) -> some View {
     let grants = access.grants.filter { store.shows($0.account, in: store.account) }
     let keys = access.keys.filter { store.shows($0.account, in: store.account) }
@@ -84,7 +91,7 @@ struct AccessView: View {
       if !store.requests.isEmpty {
         SwiftUI.Section("Waiting for you") {
           ForEach(store.requests, id: \.id) { request in
-            RequestRow(store: store, request: request, account: access.keys.first { $0.id == request.key.id }.flatMap { store.name(of: $0.account) }, now: now)
+            RequestRow(store: store, request: request, account: access.keys.first { $0.id == request.key.id }.flatMap { store.name(of: $0.account) }, now: now, isMarked: request.id == marked)
           }
         }
       }

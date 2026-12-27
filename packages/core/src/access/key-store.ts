@@ -33,6 +33,11 @@ const migrations = defineSqliteMigrations([
       'CREATE INDEX approvals_state ON approvals(state)',
     ],
   },
+  {
+    version: 2,
+    name: 'conversation',
+    statements: ['ALTER TABLE approvals ADD COLUMN conversation TEXT'],
+  },
 ]);
 
 const json = z.string().transform((value) => JSON.parse(value));
@@ -45,11 +50,16 @@ const approvalRow = z.object({
   input: json.nullable(),
   fields: json,
   messages: json,
+  conversation: z.string().nullable(),
   created: z.number(),
   expires: z.number(),
   state: z.string(),
   code: z.string().nullable(),
   result: json.nullable(),
+});
+const decisionRow = approval.pick({ state: true, code: true }).extend({
+  decided: z.number().nullable(),
+  expires: z.number(),
 });
 
 const refuse = (code: string, message: string, status = 403) =>
@@ -63,7 +73,7 @@ export type ApprovalResult = {
 /** What the owner decides about. `input` is the exact call that the service makes after the decision. */
 export type ApprovalDraft = Pick<
   Approval,
-  'operation' | 'chat' | 'fields' | 'messages'
+  'operation' | 'chat' | 'fields' | 'messages' | 'conversation'
 > & { input: unknown };
 
 /** Keys for chosen chats and the writes that wait for the owner. Tokens are stored only as hashes. */
@@ -208,7 +218,7 @@ export class ChatKeyStore {
     if (changes) this.forget();
     this.db
       .query(
-        "DELETE FROM approvals WHERE state NOT IN ('waiting','running') AND created<=?",
+        "DELETE FROM approvals WHERE state NOT IN ('waiting','running') AND decided<=?",
       )
       .run(this.now() - 7 * 24 * HOUR);
   }
@@ -255,8 +265,8 @@ export class ChatKeyStore {
       const expires = created + HOUR;
       this.db
         .query(
-          `INSERT INTO approvals(id,key_id,operation,chat,input,fields,messages,created,expires,state)
-				VALUES(?,?,?,?,?,?,?,?,?,'waiting')`,
+          `INSERT INTO approvals(id,key_id,operation,chat,input,fields,messages,conversation,created,expires,state)
+				VALUES(?,?,?,?,?,?,?,?,?,?,'waiting')`,
         )
         .run(
           id,
@@ -266,6 +276,7 @@ export class ChatKeyStore {
           JSON.stringify(draft.input),
           JSON.stringify(draft.fields),
           JSON.stringify(draft.messages),
+          draft.conversation ?? null,
           created,
           expires,
         );
@@ -314,6 +325,18 @@ export class ChatKeyStore {
           .get(this.now()),
       ).open;
   }
+  /** How one request stands and when it was decided. It changes nothing, so a listener can call it. */
+  decision(id: string) {
+    const row = this.db
+      .query('SELECT state, code, decided, expires FROM approvals WHERE id=?')
+      .get(id);
+    if (!row) return null;
+    const { state, code, decided, expires } = decisionRow.parse(row);
+    // A request ends at its hour, also when the service was off and noticed it later.
+    const at =
+      state === 'expired' && decided !== null ? Math.min(decided, expires) : decided;
+    return { state, code, at };
+  }
   /** One request of this key. The request of another key does not exist for it. */
   own(keyId: string, id: string) {
     this.sweep();
@@ -327,8 +350,20 @@ export class ChatKeyStore {
       result: found.result,
     };
   }
-  /** Takes a waiting request once. An allowed one is marked as running before anything is sent. */
-  decide(id: string, allow: boolean): { approval: Approval; input: unknown } {
+  decide(id: string, allow: boolean) {
+    return this.take(id, allow ? 'running' : 'denied', allow ? null : 'OWNER_DENIED');
+  }
+  /** The holder of the key no longer wants its write. */
+  withdraw(keyId: string, id: string) {
+    this.own(keyId, id);
+    this.take(id, 'withdrawn', 'WITHDRAWN');
+  }
+  /** Takes a waiting request once. An allowed one is marked as running before anything is sent, and the content of another one is erased. */
+  private take(
+    id: string,
+    state: 'running' | 'denied' | 'withdrawn',
+    code: string | null,
+  ): { approval: Approval; input: unknown } {
     this.sweep();
     const taken = this.db.transaction(() => {
       const found = this.find(id);
@@ -340,14 +375,12 @@ export class ChatKeyStore {
         );
       this.db
         .query(
-          allow
-            ? "UPDATE approvals SET state='running', decided=? WHERE id=?"
-            : "UPDATE approvals SET state='denied', code='OWNER_DENIED', input=NULL, fields='[]', messages='[]', decided=? WHERE id=?",
+          `UPDATE approvals SET state=?, code=?, decided=?${state === 'running' ? '' : ", input=NULL, fields='[]', messages='[]'"} WHERE id=?`,
         )
-        .run(this.now(), id);
+        .run(state, code, this.now(), id);
       return { approval: this.find(id).approval, input: found.input };
     })();
-    if (!allow) this.forget();
+    if (state !== 'running') this.forget();
     this.changed();
     return taken;
   }

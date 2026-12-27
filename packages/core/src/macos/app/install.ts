@@ -1,8 +1,8 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { AppError } from 'stitchkit/contract';
 import {
+  type InstallMacosAppOptions,
   inspectMacosApp,
   installMacosApp,
   MacosAppError,
@@ -11,12 +11,18 @@ import {
   MacosCodesignError,
   uninstallMacosApp,
 } from 'stitchkit/service-host/macos';
-import { embeddedFile } from '../embedded';
+import { embeddedFile } from '../../core/embedded';
 import { ownTeam } from '../team';
 import { APP } from './identity';
 
-const installedApp = (home = homedir()) => join(home, 'Applications', `${APP.name}.app`);
-const place = (bundlePath: string) => ({ bundlePath, bundleIdentifier: APP.bundleId });
+export const installedApp = (home = homedir()) =>
+  join(home, 'Applications', `${APP.name}.app`);
+/** After an update the app comes back as it was: without its window, or with one behind the others. */
+export const startArgs = { quietArgs: ['--menu-only'], behindArgs: ['--behind'] };
+export const place = (bundlePath: string) => ({
+  bundlePath,
+  bundleIdentifier: APP.bundleId,
+});
 
 function refuse(message: string, hint?: string, cause?: unknown): never {
   throw new AppError('APP_NOT_AVAILABLE', {
@@ -63,29 +69,21 @@ export async function appStatus(app = installedApp()) {
 
 /** The app has to have the signature of `team`, by default the one of this program. */
 export async function installApp(
-  archive: Blob,
+  source: InstallMacosAppOptions['source'],
   options: { app?: string; open?: boolean; team?: string } = {},
 ) {
   requireMac();
   const { app = installedApp(), open = true, team = await ownTeam() } = options;
-  const work = await mkdtemp(join(tmpdir(), 'stitchgram-app-'));
-  try {
-    const source = join(work, APP.archive);
-    await Bun.write(source, archive);
-    const { state } = await installMacosApp({
-      ...place(app),
-      source,
-      teamIdentifier: team,
-      open,
-      // An app that runs without a window comes back without one.
-      quietArgs: ['--menu-only'],
-    }).catch(explained);
-    const action: 'installed' | 'updated' | 'unchanged' =
-      state === 'current' ? 'unchanged' : state;
-    return { action, ...(await appStatus(app)) };
-  } finally {
-    await rm(work, { recursive: true, force: true });
-  }
+  const { state } = await installMacosApp({
+    ...place(app),
+    source,
+    teamIdentifier: team,
+    open,
+    ...startArgs,
+  }).catch(explained);
+  const action: 'installed' | 'updated' | 'unchanged' =
+    state === 'current' ? 'unchanged' : state;
+  return { action, ...(await appStatus(app)) };
 }
 
 /** Removes the app only. The service, profiles and journal stay. */
@@ -98,13 +96,12 @@ export async function uninstallApp(app = installedApp()) {
 /** The macOS build of the CLI carries the signed app. Other builds do not. */
 export const hasBundledApp = () => embeddedFile(APP.archive) !== undefined;
 
-export function bundledApp(): Blob {
+export function bundledApp() {
   requireMac();
-  return (
-    embeddedFile(APP.archive) ??
+  if (!hasBundledApp())
     refuse(
       'This CLI was built without the app.',
       'Run `bun run app:install` in the StitchGram checkout.',
-    )
-  );
+    );
+  return { embedded: APP.archive };
 }

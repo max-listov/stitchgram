@@ -1,11 +1,14 @@
 import {
+  type ActivityEntry,
   activityContract,
   activityLiveContract,
   type ChatKey,
   type ClientOrigin,
   clientOriginHeader,
   decodeClientOrigin,
+  keyContract,
   type testGrant,
+  windowContract,
 } from '@stitchgram/shared';
 import { AppError, type RuntimeContext } from 'stitchkit/contract';
 import {
@@ -34,12 +37,21 @@ export interface CallOrigin {
   client: ClientOrigin | null;
   /** The other end of the socket, on this computer or elsewhere. */
   peer: LoopbackConnection | null;
+  /** The process, when the system has already named it. */
+  process?: ActivityEntry['process'];
 }
 export function originFromRequest(request: Request): CallOrigin {
   return {
     client: decodeClientOrigin(request.headers.get(clientOriginHeader)),
     peer: connection.from({ req: request }) ?? null,
   };
+}
+const origins = z.custom<CallOrigin>(
+  (value) => !!value && typeof value === 'object' && 'client' in value,
+);
+export function callOriginOf(ctx: RuntimeContext): CallOrigin {
+  if (ctx.req) return originFromRequest(ctx.req);
+  return origins.safeParse(ctx.origin).data ?? { client: null, peer: null };
 }
 /** Attaches the socket peer. The Fetch request alone does not carry it. */
 export const observeConnection: NonNullable<FetchComposition['wrapFetch']> =
@@ -59,7 +71,7 @@ export interface JournalOptions {
   /** The account that the call goes to. Null when it names no existing one. */
   account(ctx: RuntimeContext): { name: string; peers: Pick<KnownPeers, 'title'> } | null;
   grant(id: string): z.infer<typeof testGrant>;
-  chatKey(id: string): Pick<ChatKey, 'id' | 'name'>;
+  chatKey(id: string): Pick<ChatKey, 'id' | 'name' | 'chats'>;
   identify?: typeof callerProcess;
 }
 
@@ -72,14 +84,6 @@ export function activityJournal({
 }: JournalOptions) {
   const recorded = new WeakSet<object>();
   const reported = new WeakSet<object>();
-  const origins = z.custom<CallOrigin>(
-    (value) => !!value && typeof value === 'object' && 'client' in value,
-  );
-
-  function originOf(ctx: RuntimeContext): CallOrigin {
-    if (ctx.req) return originFromRequest(ctx.req);
-    return origins.safeParse(ctx.origin).data ?? { client: null, peer: null };
-  }
   /** The bot of the grant that an operator changes. The input has only the grant ID. */
   function changedGrant(service: string, input: string | null) {
     if (service !== 'testAdmin' || !input) return null;
@@ -103,7 +107,7 @@ export function activityJournal({
     endpoint: Pick<OperationIdentity, 'serviceName' | 'key'>,
     input: unknown,
   ): { entry: ActivityStart; origin: CallOrigin } {
-    const origin = originOf(ctx);
+    const origin = callOriginOf(ctx);
     const subject = describeCall(endpoint.serviceName, endpoint.key, input);
     const principal = principalOf(ctx);
     const lease = principal?.kind === 'bot' ? grant(principal.grantId) : null;
@@ -122,6 +126,8 @@ export function activityJournal({
           bot?.botName ??
           changedKey(subject.service, subject.target) ??
           owner?.peers.title(target) ??
+          // The account has not seen this chat among its dialogs, and the key was made with its name.
+          key?.chats?.find(({ id }) => id === target)?.title ??
           null,
         transport: ctx.source === 'mcp' ? 'mcp' : 'http',
         principal: lease ? 'grant' : key ? 'key' : principal ? 'operator' : 'none',
@@ -141,9 +147,10 @@ export function activityJournal({
           user: origin.client.user ?? null,
           harness: origin.client.harness ?? null,
           session: origin.client.session ?? null,
+          conversation: origin.client.conversation ?? null,
           cwd: origin.client.cwd ?? null,
         },
-        process: null,
+        process: origin.process ?? null,
         mcpClient: ctx.mcp?.clientInfo?.name ?? null,
         address: origin.peer?.address ?? null,
       },
@@ -216,9 +223,9 @@ export function activityJournal({
       return {
         ...service,
         methods: Object.fromEntries(
-          Object.entries(service.methods).map(([key, method]) => [
-            key,
-            {
+          Object.entries(service.methods).map(([key, method]) => {
+            if (!records(method)) return [key, method];
+            const handler = {
               ...method,
               async handler(ctx: RuntimeContext) {
                 const { entry, origin } = start(ctx, method, ctx.input);
@@ -235,8 +242,9 @@ export function activityJournal({
                   throw error;
                 }
               },
-            },
-          ]),
+            };
+            return [key, handler];
+          }),
         ),
       };
     },
@@ -264,12 +272,18 @@ export function activityJournal({
   };
 }
 
-/** Reading the journal would otherwise bring new records, and those the next read. */
+/** Reading the journal would otherwise bring new records, and those the next read. The two between
+ * the service and the app do nothing in Telegram, and a decision has its own record. */
 const unrecorded: readonly string[] = [
   activityContract.meta.prefix,
   activityLiveContract.meta.prefix,
+  windowContract.meta.prefix,
 ];
-function records(endpoint: Pick<OperationIdentity, 'serviceName'>): boolean {
-  return !unrecorded.includes(endpoint.serviceName);
+/** A caller asks about its waiting write again and again. The write and the decision have records. */
+const isWaiting = ({ serviceName, key }: Recorded) =>
+  serviceName === keyContract.meta.prefix && key === 'approval';
+type Recorded = Pick<OperationIdentity, 'serviceName' | 'key'>;
+function records(endpoint: Recorded): boolean {
+  return !unrecorded.includes(endpoint.serviceName) && !isWaiting(endpoint);
 }
 export type ActivityJournal = ReturnType<typeof activityJournal>;

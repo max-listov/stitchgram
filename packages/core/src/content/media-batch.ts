@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { jsonDocumentSchema } from '@stitchgram/shared';
 import { AppError } from 'stitchkit/contract';
 import { ExclusiveLockError, withExclusiveLock } from 'stitchkit/files';
+import { mapConcurrently } from 'stitchkit/primitives';
 import { fingerprint } from '../archive/store';
 import { notUsable } from '../core/errors';
 
@@ -13,6 +14,9 @@ type MediaConflictReason =
   | 'peer_mismatch'
   | 'invalid_metadata'
   | 'not_directory';
+
+/** Files that load at the same time. More of them make Telegram ask for pauses. */
+export const DOWNLOADS = 4;
 
 export interface PlannedMediaItem {
   readonly messageId: number;
@@ -309,6 +313,7 @@ async function verifyExistingTarget(
   );
 }
 
+/** Saves every file or none: names appear in the folder only after all of them are complete. */
 export async function stageAndCommitMediaBatch(
   dir: string,
   planned: readonly PlannedMediaItem[],
@@ -316,32 +321,28 @@ export async function stageAndCommitMediaBatch(
   signal?: AbortSignal,
 ): Promise<string[]> {
   const stagingPaths: string[] = [];
-  const staged: {
-    readonly item: PlannedMediaItem;
-    readonly target: string;
-    readonly stagingPath: string;
-    readonly actual: { readonly bytes: number; readonly sha256: string };
-    readonly alreadyIdentical: boolean;
-  }[] = [];
 
   try {
-    for (const item of planned) {
-      signal?.throwIfAborted();
-      const target = join(dir, item.filename);
-      const stagingPath = join(dir, `.${item.filename}.${crypto.randomUUID()}.part`);
-      stagingPaths.push(stagingPath);
-      await download(item, stagingPath);
-      const actual = await fingerprint(stagingPath);
-      if (
-        actual.bytes === 0 ||
-        (item.expectedBytes !== null &&
-          BigInt(actual.bytes) !== BigInt(item.expectedBytes))
-      ) {
-        throw notUsable('MEDIA_INCOMPLETE');
-      }
-      const alreadyIdentical = await verifyExistingTarget(item, target, actual);
-      staged.push({ item, target, stagingPath, actual, alreadyIdentical });
-    }
+    const staged = await mapConcurrently(planned, {
+      limit: DOWNLOADS,
+      signal,
+      run: async (item) => {
+        const target = join(dir, item.filename);
+        const stagingPath = join(dir, `.${item.filename}.${crypto.randomUUID()}.part`);
+        stagingPaths.push(stagingPath);
+        await download(item, stagingPath);
+        const actual = await fingerprint(stagingPath);
+        if (
+          actual.bytes === 0 ||
+          (item.expectedBytes !== null &&
+            BigInt(actual.bytes) !== BigInt(item.expectedBytes))
+        ) {
+          throw notUsable('MEDIA_INCOMPLETE');
+        }
+        const alreadyIdentical = await verifyExistingTarget(item, target, actual);
+        return { item, target, stagingPath, actual, alreadyIdentical };
+      },
+    });
 
     const linkedTargets: string[] = [];
     try {

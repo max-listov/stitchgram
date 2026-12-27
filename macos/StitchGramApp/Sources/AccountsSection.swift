@@ -6,25 +6,25 @@ struct AccountsSection: View {
   let accounts: [ServiceAccount]
   let openAccess: (String) -> Void
   @State private var leaving: String?
-  @State private var action = SheetAction()
+  @State private var action = StitchWork()
 
   var body: some View {
     SwiftUI.Section {
       ForEach(accounts, id: \.account) { account in
         AccountRow(store: store, account: account, openAccess: openAccess) { leaving = account.account }
-          .disabled(action.working)
+          .disabled(action.isRunning)
       }
       if store.managesAccounts {
         HStack(spacing: 8) {
-          Button("Add Account…") { store.openSignIn?(.add(taken: accounts.map(\.account))) }.disabled(action.working)
-          if action.working { ProgressView().controlSize(.small) }
+          Button("Add Account…") { store.openSignIn?(.add(taken: accounts.map(\.account))) }.disabled(action.isRunning)
+          if action.isRunning { ProgressView().controlSize(.small) }
         }
       }
       if let failure = action.failure { FailureLine(text: failure) }
     } header: { Text("Accounts") } footer: { Text(footer) }
     .confirmationDialog("Sign “\(leaving ?? "")” out of Telegram?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }),
                         presenting: leaving) { name in
-      Button("Sign Out", role: .destructive) { action.run({ try await store.signOut(name) }, then: {}) }
+      Button("Sign Out", role: .destructive) { action.run { try await store.signOut(name) } }
     } message: { name in
       Text(name == ServiceStore.mainAccount
         ? "The session ends in Telegram. The service cannot run without this account, so it is removed from this Mac. Activity and keys stay."

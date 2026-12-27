@@ -1,23 +1,22 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { writeFileAtomicSync } from 'stitchkit/files';
+import { isOwnerOnly, writeFileAtomicSync } from 'stitchkit/files';
 import { z } from 'zod';
+import { foldersOf, localProfileFile, profilesFolder } from '../core/paths';
 
 const SHORTEST_KEY = 32;
 const profileSchema = z.looseObject({ url: z.url(), token: z.string() });
 type Profile = z.infer<typeof profileSchema>;
 
 const newKey = () => randomBytes(32).toString('base64url');
-const filesIn = (home: string) => {
-  const directory = join(home, '.config/stitchgram');
-  const profiles = join(directory, 'profiles');
+const filesIn = (home?: string) => {
+  const directory = foldersOf(home).config;
   return {
     directory,
-    profiles,
+    profiles: profilesFolder(home),
     key: join(directory, 'operator.key'),
-    local: join(profiles, 'local.json'),
+    local: localProfileFile(home),
   };
 };
 const readProfile = (path: string): Profile =>
@@ -27,15 +26,13 @@ const writeProfile = (path: string, profile: Profile) =>
 
 function readKey(path: string): string {
   const file = statSync(path);
-  if (!file.isFile() || file.uid !== process.getuid?.() || (file.mode & 0o077) !== 0)
+  if (!file.isFile() || !isOwnerOnly(file))
     throw new Error('Operator key must be owner-only');
   return z
     .string()
     .regex(/^[A-Za-z0-9_-]{43}$/)
     .parse(readFileSync(path, 'utf8'));
 }
-
-export const localProfileFile = (home = homedir()) => filesIn(home).local;
 
 const loopback = (url: string, port: number) => {
   const { protocol, hostname, port: found } = new URL(url);
@@ -68,7 +65,7 @@ function otherProfiles(
 export function moveLocalProfile(
   from: number,
   to: number,
-  home = homedir(),
+  home?: string,
 ): { otherProfiles: string[] } {
   const { local, profiles } = filesIn(home);
   if (existsSync(local)) {
@@ -86,7 +83,7 @@ export function moveLocalProfile(
 export function managedOperatorKey(
   configured: string,
   port: number,
-  home = homedir(),
+  home?: string,
 ): string {
   if (configured) {
     if (configured.length < SHORTEST_KEY)
@@ -120,7 +117,7 @@ export function managedOperatorKey(
  */
 export function replaceOperatorKey(
   port: number,
-  home = homedir(),
+  home?: string,
 ): { otherProfiles: string[] } {
   const files = filesIn(home);
   const previous = managedOperatorKey('', port, home);

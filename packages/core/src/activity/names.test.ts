@@ -124,6 +124,7 @@ test('the first start after an update cleans the older rows, and the text leaves
           target,
           targetTitle: null,
           items: null,
+          purpose: null,
           transport: 'http',
           principal: 'operator',
           grant: null,

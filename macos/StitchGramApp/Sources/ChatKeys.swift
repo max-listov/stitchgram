@@ -94,6 +94,13 @@ extension Approval {
   private static let texts: Set<String> = ["message", "text", "question"]
   /// What people in the chat will read.
   var text: String? { fields.first { Self.texts.contains($0.name) }?.value }
+  /// What the system asks the owner. The text is in it, because a program outside can bring this question too.
+  var question: String {
+    let told = text ?? messages.first?.text ?? ""
+    let words = told.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    let part = words.count > 120 ? words.prefix(120) + "…" : words[...]
+    return "allow “\(title)” in \(chat.title)" + (part.isEmpty ? "" : ": \(part)")
+  }
   /// Everything else that the call has, so the owner allows nothing unseen.
   var details: [API.ApprovalField] {
     fields.filter { !Self.texts.contains($0.name) && $0.name != "messageIds" && $0.name != "messageId" || hidden($0) }

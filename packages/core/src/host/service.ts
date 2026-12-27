@@ -1,109 +1,37 @@
-import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { AppError } from 'stitchkit/contract';
-import { readEnvFile } from 'stitchkit/env/file';
 import { z } from 'zod';
 import {
-  commandPrefix,
-  repositoryRoot,
+  installedProgram,
+  localProfileFile,
   runtimePath,
   standalone,
-  stateRoot,
 } from '../core/paths';
-import { environment } from '../env';
+import { effectiveApiPort } from '../core/settings';
 
-/** The server of a checkout. A standalone program is the server itself. */
-export const serverEntry = 'src/server/index.ts';
+/** The program of this installation on a Mac. A checkout has its build where the installer of a release puts it. */
+export const programPath = () => (standalone ? process.execPath : installedProgram);
 
-/** What launchd or systemd starts. */
-export interface ServiceProgram {
-  command: [executable: string, ...args: string[]];
-  workingDirectory: string;
-  environment: Record<string, string>;
-}
-
-export function serviceProgram(): ServiceProgram {
-  if (!standalone)
-    return {
-      command: [resolveBunExecutable(), serverEntry],
-      workingDirectory: join(repositoryRoot, 'packages', 'core'),
-      environment: {},
-    };
-  // An update replaces the file at the same path. The checksum changes the definition, so the new version starts.
-  const build = createHash('sha256')
-    .update(readFileSync(process.execPath))
-    .digest('hex')
-    .slice(0, 16);
-  return {
-    command: [process.execPath, 'serve'],
-    workingDirectory: stateRoot,
-    environment: { STITCHGRAM_BUILD: build },
-  };
-}
-
-/** What a person or the app starts to run a command of this installation. */
-export const programPath = () =>
-  standalone
-    ? process.execPath
-    : join(repositoryRoot, 'packages', 'core', 'src', 'cli', 'index.ts');
-
-/** One service owns the account. Another installation keeps its own configuration, so this one must not replace it. */
-export const anotherInstallation = (message: string, cause?: unknown) =>
-  new AppError('SERVICE_FROM_ANOTHER_INSTALLATION', {
-    message,
-    status: 409,
-    cause,
-    hint: 'Use that installation. To replace it, remove its service first and run this command again.',
-  });
-
-/** One line for a person whose service did not become ready. */
-export const readTheLog = (log: string) =>
-  `The service started but is not ready. Its log has the reason: ${log}. Then run: ${commandPrefix} setup`;
-
-const portSchema = z.coerce.number().int().min(1).max(65535).default(3033);
 /** The configured port. Account credentials are not needed to manage the service. */
 export function servicePort(): number {
-  const path = runtimePath('.env');
-  const file = existsSync(path) ? readEnvFile(path).values.API_PORT : undefined;
-  return portSchema.parse(environment.API_PORT ?? file);
-}
-
-export function buildServicePathEnv(
-  bunPath: string,
-  workingDirectory: string,
-  homeDir: string = homedir(),
-  platform: NodeJS.Platform = process.platform,
-): string {
-  const entries = [
-    dirname(bunPath),
-    join(workingDirectory, 'node_modules', '.bin'),
-    join(homeDir, '.local', 'bin'),
-    ...(platform === 'darwin' ? ['/opt/homebrew/bin', '/opt/homebrew/sbin'] : []),
-    '/usr/local/bin',
-    '/usr/bin',
-    '/bin',
-    '/usr/sbin',
-    '/sbin',
-  ];
-  return [...new Set(entries)].join(':');
-}
-
-function resolveBunExecutable(): string {
-  const candidate = Bun.which('bun') ?? join(homedir(), '.bun', 'bin', 'bun');
-  if (!candidate.startsWith('/') || !existsSync(candidate))
-    throw new Error(`Unable to resolve absolute bun executable path (got ${candidate})`);
-  return candidate;
+  return effectiveApiPort({ envFilePath: runtimePath('.env') });
 }
 
 const localProfile = z.object({ token: z.string().optional() });
 const health = z.object({ application: z.object({ ready: z.boolean() }) });
 
 export function localToken(): string | null {
-  const path = join(homedir(), '.config', 'stitchgram', 'profiles', 'local.json');
+  const path = localProfileFile();
   if (!existsSync(path)) return null;
   return localProfile.parse(JSON.parse(readFileSync(path, 'utf8'))).token ?? null;
+}
+
+/** A key that cannot be read does not mean that the service is stopped. */
+function readableToken(): string | null {
+  try {
+    return localToken();
+  } catch {
+    return null;
+  }
 }
 
 const answer = z.union([
@@ -115,7 +43,7 @@ const answer = z.union([
 export async function answeringService(
   port: number,
 ): Promise<{ running: boolean; version: string | null }> {
-  const token = localToken();
+  const token = readableToken();
   try {
     const response = await fetch(`http://127.0.0.1:${port}/`, {
       headers: token ? { authorization: `Bearer ${token}` } : {},
@@ -163,30 +91,34 @@ export async function connectedUsers(port: number): Promise<Map<string, string>>
   }
 }
 
-/**
- * Resolves once the listener answers and the application reports readiness. A busy
- * computer can take half a minute to load the process and warm the peer cache.
- */
-export async function waitForHttpReady(
-  port: number,
-  signal = AbortSignal.timeout(90_000),
-): Promise<void> {
-  let last = 'no answer';
-  while (!signal.aborted) {
-    // The service writes the profile during its first start.
-    const token = localToken();
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/`, {
-        headers: token ? { authorization: `Bearer ${token}` } : {},
-        signal: AbortSignal.timeout(3_000),
-      });
-      last = `HTTP ${response.status}`;
-      if (!token && response.status === 401) return;
-      if (response.ok && health.parse(await response.json()).application.ready) return;
-    } catch (error) {
-      last = error instanceof Error ? error.message : String(error);
-    }
+/** Asks once whether the application is ready. Without an answer, or with another one, it says why. */
+export async function askService(port: number, signal: AbortSignal): Promise<'current'> {
+  // The service writes the profile during its first start.
+  const token = localToken();
+  const response = await fetch(`http://127.0.0.1:${port}/`, {
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+    signal,
+  });
+  if (!token && response.status === 401) return 'current';
+  if (!response.ok) throw new Error(`it answers with HTTP ${response.status}`);
+  if (!health.parse(await response.json()).application.ready)
+    throw new Error('it has no connection to Telegram yet');
+  return 'current';
+}
+
+/** Whether the service becomes ready in this time. */
+export async function becomesReady(port: number, timeoutMs: number): Promise<boolean> {
+  const late = AbortSignal.timeout(timeoutMs);
+  while (!late.aborted) {
+    const once = AbortSignal.any([late, AbortSignal.timeout(3_000)]);
+    if (
+      await askService(port, once).then(
+        () => true,
+        () => false,
+      )
+    )
+      return true;
     await Bun.sleep(250);
   }
-  throw new Error(`Timed out waiting for StitchGram on 127.0.0.1:${port} (${last})`);
+  return false;
 }

@@ -29,12 +29,17 @@ export async function withFixture(
     photos?: string;
     signedOut?: boolean;
     pace?: number;
+    /** Asks the program as the owner, on the socket that it gets as FIXTURE_OWNER_SOCKET. */
+    asksOwner?: boolean;
   },
   use: (env: Record<string, string>) => Promise<void>,
 ) {
   const work = mkdtempSync(join(tmpdir(), 'stitchgram-app-fixture-'));
   const token = crypto.randomUUID();
   const port = freePort();
+  const socket: Record<string, string> = options.asksOwner
+    ? { FIXTURE_OWNER_SOCKET: join(work, 'owner.sock') }
+    : {};
   const service = Bun.spawn(
     [process.execPath, join(import.meta.dir, 'fixture-service.ts')],
     {
@@ -47,6 +52,7 @@ export async function withFixture(
         ...(options.anyApp ? { FIXTURE_ANY_APP: '1' } : {}),
         ...(options.host ? { FIXTURE_HOST: options.host } : {}),
         ...(options.photos ? { FIXTURE_PHOTOS: options.photos } : {}),
+        ...socket,
       },
       stdout: 'ignore',
       stderr: 'inherit',
@@ -86,6 +92,7 @@ export async function withFixture(
     await use({
       STITCHGRAM_PROFILES: profiles,
       STITCHGRAM_PROGRAM: program,
+      ...socket,
       ...(options.host ? { FIXTURE_HOST: options.host } : {}),
     });
   } finally {

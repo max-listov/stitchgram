@@ -49,10 +49,10 @@ export async function buildDevSdk(
     head: `worktree:sha256:${sdkContentHash}`,
     sourceDir: root,
     async pack({ devVersion, stageDir }) {
-      const built = await packageSdk(stageDir, devVersion);
-      if (!built.tarball || (await readInputs()) !== sdkContentHash)
+      const { tarball } = await packageSdk(stageDir, { devVersion, allowPreview: true });
+      if ((await readInputs()) !== sdkContentHash)
         throw new Error('SDK inputs changed during packaging');
-      return { tarballPath: built.tarball };
+      return { tarballPath: tarball };
     },
   });
   const status = await devSdkStatus(dir);

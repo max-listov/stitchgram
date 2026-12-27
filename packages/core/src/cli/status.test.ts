@@ -7,6 +7,7 @@ import { ProductBriefStatusSchema } from 'stitchkit/products';
 import { accountSessions } from '../core/session';
 import { stitchGramVersion } from '../core/version';
 import { answeringService } from '../host/service';
+import { knownServers, profileStore } from './profile';
 import { readStatus, type StatusSource } from './status';
 
 let root = '';
@@ -16,10 +17,15 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const manager = (running: boolean): StatusSource['manager'] => ({
-  status: async () => ({ installed: true, running, startsAtBoot: true }),
+  status: async () => ({
+    installed: true,
+    running,
+    startsAtBoot: true,
+    unfinished: false,
+  }),
 });
 const read = async (
-  source: Omit<StatusSource, 'root' | 'sessions' | 'answering'>,
+  source: Omit<StatusSource, 'root' | 'sessions' | 'answering' | 'servers'>,
   version: string | null = null,
   running = version !== null,
 ) =>
@@ -28,6 +34,7 @@ const read = async (
       root,
       sessions: accountSessions(root, 'linux'),
       answering: async () => ({ running, version }),
+      servers: () => [],
       ...source,
     }),
   );
@@ -69,11 +76,11 @@ test('a signed-in installation shows its service and the version of the running 
   });
 });
 
-test('a service of another installation is named, and any other failure stays a failure', async () => {
+test('a service of another installation is named, and any other failure is told as a problem', async () => {
   const refuse = (error: Error): StatusSource['manager'] => ({
     status: () => Promise.reject(error),
   });
-  const other = new AppError('SERVICE_FROM_ANOTHER_INSTALLATION', {
+  const other = new AppError('FOREIGN_OWNER', {
     message: 'fixture',
     status: 409,
   });
@@ -90,7 +97,59 @@ test('a service of another installation is named, and any other failure stays a 
   expect(await read({ manager: refuse(other) })).toMatchObject({
     daemonState: 'stopped',
   });
-  expect(read({ manager: refuse(new Error('fixture')) })).rejects.toThrow('fixture');
+  signIn();
+  expect(
+    await read({ manager: refuse(new Error('/private/place')) }, '0.1.0'),
+  ).toMatchObject({
+    daemonState: 'running',
+    ownInstallation: true,
+    problem: 'The state of the background service cannot be read.',
+  });
+});
+
+test('the services of the profiles are named without their keys', async () => {
+  const folder = join(root, 'profiles');
+  const store = profileStore(folder);
+  const known = async () =>
+    readStatus({
+      root,
+      sessions: accountSessions(root, 'linux'),
+      manager: null,
+      answering: async () => ({ running: false, version: null }),
+      servers: () => knownServers(store),
+    });
+  expect(await known()).toMatchObject({ servers: [], mcp: [] });
+  store.write('server', {
+    url: 'https://name:hidden@telegram.example.test/?key=hidden',
+    token: 'hidden',
+    account: 'work',
+  });
+  store.write('local', { url: 'http://127.0.0.1:3033', token: 'hidden' });
+  store.write('empty', { url: 'http://127.0.0.1:3034', token: '' });
+  writeFileSync(join(folder, 'broken.json'), '{"token":"hidden"', { mode: 0o600 });
+  const answer = await known();
+  // Without a chosen profile a call goes to the service of this computer, and the answer says the same.
+  const server = (name: string, url: string | null, key: string, selected = false) =>
+    expect.objectContaining({ name, url, key, selected });
+  expect(answer.servers).toHaveLength(4);
+  expect(answer.servers).toEqual(
+    expect.arrayContaining([
+      server('server', 'https://telegram.example.test', 'kept'),
+      server('local', 'http://127.0.0.1:3033', 'kept', true),
+      server('empty', 'http://127.0.0.1:3034', 'absent'),
+      server('broken', null, 'unknown'),
+    ]),
+  );
+  expect(answer.mcp).toHaveLength(3);
+  expect(answer.mcp).toContainEqual({
+    name: 'stitchgram',
+    server: 'server',
+    at: { url: 'https://telegram.example.test/mcp' },
+  });
+  expect(JSON.stringify(answer)).not.toMatch(/hidden|work/);
+  expect(JSON.stringify(answer)).not.toContain(root);
+  store.setDefault('server');
+  expect((await known()).servers?.find(({ selected }) => selected)?.name).toBe('server');
 });
 
 test('only a StitchGram service counts as an answer', async () => {
