@@ -17,7 +17,7 @@
         "@stitchgram/shared": "workspace:*",
         "big-integer": "^1.6.52",
         "srvx": "^1.0.11",
-        "stitchkit": "0.152.0",
+        "stitchkit": "0.152.1",
         "teleproto": "1.237.0",
         "uqr": "^0.1.3",
         "zod": "^4.6.7",
@@ -27,14 +27,14 @@
         "@resvg/resvg-js": "^2.6.2",
         "@types/bun": "^1.5.0",
         "@types/node": "^26.6.12",
-        "stitchkit-macos": "0.2.0",
+        "stitchkit-macos": "0.2.1",
         "typescript": "^7.1.2",
       },
     },
     "packages/shared": {
       "name": "@stitchgram/shared",
       "dependencies": {
-        "stitchkit": "0.152.0",
+        "stitchkit": "0.152.1",
         "zod": "^4.6.7",
       },
       "devDependencies": {
@@ -265,9 +265,9 @@
 
     "stitchdevkit": ["stitchdevkit@0.334.0", "", { "dependencies": { "@modelcontextprotocol/client": "2.5.0", "@stitchwire/client": "0.37.1", "jsonc-parser": "3.3.1", "ky": "2.3.0", "oxc-parser": "0.163.0", "stitchkit": "0.152.0", "yaml": "2.9.1" }, "optionalDependencies": { "@oxc-parser/binding-darwin-arm64": "0.163.0", "@oxc-parser/binding-darwin-x64": "0.163.0", "@oxc-parser/binding-linux-x64-gnu": "0.163.0", "@oxc-parser/binding-linux-x64-musl": "0.163.0" }, "peerDependencies": { "@biomejs/biome": "~2.6.2", "zod": "^4.6.7" }, "optionalPeers": ["@biomejs/biome"], "bin": { "devkit": "release/src/devkit-cli.js" } }, "sha512-XJhuJzA/t3/7GHlWWeN7oS8wxejER2J7B+bnOEMQa0qjlRd/rG/XzY2CV9craWa7+P4kq75aiP54HiAVUX/gAA=="],
 
-    "stitchkit": ["stitchkit@0.152.0", "", { "dependencies": { "ky": "^2.3.0" }, "peerDependencies": { "@anthropic-ai/claude-agent-sdk": "^0.3.332", "@modelcontextprotocol/ext-apps": "^1.7.2 || ^2.0.0", "@modelcontextprotocol/server": "^2.0.0", "@opentelemetry/api": "^1.9.0", "@socket.io/bun-engine": "^0.1.2", "@socket.io/component-emitter": "^3.1.2", "@tanstack/react-query": "^5.103.0", "@types/bun": "^1.4.2", "ai": "^7.0.107", "google-auth-library": "^11.1.0", "grammy": "^1.46.0", "jose": "^6.1.0", "maxmind": "^5.0.7", "react": ">=18", "react-query-kit": "^3.3.3", "socket.io": "^4.8.3", "socket.io-client": "^4.8.3", "srvx": "^0.12.5 || ^1.0.5", "web-vitals": "^6.2.3", "zod": "^4.6.5" }, "optionalPeers": ["@anthropic-ai/claude-agent-sdk", "@modelcontextprotocol/ext-apps", "@modelcontextprotocol/server", "@opentelemetry/api", "@socket.io/bun-engine", "@socket.io/component-emitter", "@tanstack/react-query", "@types/bun", "ai", "google-auth-library", "grammy", "jose", "maxmind", "react", "react-query-kit", "socket.io", "socket.io-client", "srvx", "web-vitals"], "bin": { "stitchkit": "dist/entrypoints/bin/upgrade-cli.js" } }, "sha512-TisGPGCg8q50wm9uACMAFvMfArL6o2iEU0gqUjQYOrWwrmIoYkY9uTiu6PIfHsKlnKDkDTgbvHX0s90Mvo289w=="],
+    "stitchkit": ["stitchkit@0.152.1", "", { "dependencies": { "ky": "^2.3.0" }, "peerDependencies": { "@anthropic-ai/claude-agent-sdk": "^0.3.332", "@modelcontextprotocol/ext-apps": "^1.7.2 || ^2.0.0", "@modelcontextprotocol/server": "^2.0.0", "@opentelemetry/api": "^1.9.0", "@socket.io/bun-engine": "^0.1.2", "@socket.io/component-emitter": "^3.1.2", "@tanstack/react-query": "^5.103.0", "@types/bun": "^1.4.2", "ai": "^7.0.107", "google-auth-library": "^11.1.0", "grammy": "^1.46.0", "jose": "^6.1.0", "maxmind": "^5.0.7", "react": ">=18", "react-query-kit": "^3.3.3", "socket.io": "^4.8.3", "socket.io-client": "^4.8.3", "srvx": "^0.12.5 || ^1.0.5", "web-vitals": "^6.2.3", "zod": "^4.6.5" }, "optionalPeers": ["@anthropic-ai/claude-agent-sdk", "@modelcontextprotocol/ext-apps", "@modelcontextprotocol/server", "@opentelemetry/api", "@socket.io/bun-engine", "@socket.io/component-emitter", "@tanstack/react-query", "@types/bun", "ai", "google-auth-library", "grammy", "jose", "maxmind", "react", "react-query-kit", "socket.io", "socket.io-client", "srvx", "web-vitals"], "bin": { "stitchkit": "dist/entrypoints/bin/upgrade-cli.js" } }, "sha512-/GzCwyCT9wZdWG9X5h/8rxmTT5qxUmiuaeHymmWYmN/4feGMpk/ySxF32pRpqR/fUFxvF91qvHK2usyB1pIoWg=="],
 
-    "stitchkit-macos": ["stitchkit-macos@0.2.0", "", {}, "sha512-Tj2HJSH5rzFjcifo9fqkPUuGargtPXy4JMwZRhKTXP5bO0bnX4rKfZarET0vS61wx6VrB9FQOxBbMp1oa0D9NA=="],
+    "stitchkit-macos": ["stitchkit-macos@0.2.1", "", {}, "sha512-WE4DlNooKY4rnPQsLvXIeNT30yT98YFZXervdTVl3+TXmLdAbH8yKtiLEzv16ldhH4miTP/GriT0PnXo3rfMGQ=="],
 
     "teleproto": ["teleproto@1.237.0", "", { "dependencies": { "big-integer": "^1.6.48", "buffer": "^6.0.3", "cifrante": "0.8.1", "mime": "^3.0.0", "node-localstorage": "^3.0.5", "socks": "^2.6.2" } }, "sha512-oOCBO4i+DiMOj+budzDk14HZeicCCWrh7nZlPNyz6JhSd/syHvu7sejPEN99UCbduAtetnz4OukE68TMbNTHzg=="],
 
@@ -286,5 +286,7 @@
     "zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
 
     "@modelcontextprotocol/client/@modelcontextprotocol/core": ["@modelcontextprotocol/core@2.5.0", "", { "dependencies": { "zod": "^4.2.0" } }, "sha512-rnEcZtyZm/TLb0jmeeHpq4vRGFqUWjwx/6Jrlp3Bd41xAIDD6V27h8E+551bI6NjRIBybN74dUA5rWdKlKeD4A=="],
+
+    "stitchdevkit/stitchkit": ["stitchkit@0.152.0", "", { "dependencies": { "ky": "^2.3.0" }, "peerDependencies": { "@anthropic-ai/claude-agent-sdk": "^0.3.332", "@modelcontextprotocol/ext-apps": "^1.7.2 || ^2.0.0", "@modelcontextprotocol/server": "^2.0.0", "@opentelemetry/api": "^1.9.0", "@socket.io/bun-engine": "^0.1.2", "@socket.io/component-emitter": "^3.1.2", "@tanstack/react-query": "^5.103.0", "@types/bun": "^1.4.2", "ai": "^7.0.107", "google-auth-library": "^11.1.0", "grammy": "^1.46.0", "jose": "^6.1.0", "maxmind": "^5.0.7", "react": ">=18", "react-query-kit": "^3.3.3", "socket.io": "^4.8.3", "socket.io-client": "^4.8.3", "srvx": "^0.12.5 || ^1.0.5", "web-vitals": "^6.2.3", "zod": "^4.6.5" }, "optionalPeers": ["@anthropic-ai/claude-agent-sdk", "@modelcontextprotocol/ext-apps", "@modelcontextprotocol/server", "@opentelemetry/api", "@socket.io/bun-engine", "@socket.io/component-emitter", "@tanstack/react-query", "@types/bun", "ai", "google-auth-library", "grammy", "jose", "maxmind", "react", "react-query-kit", "socket.io", "socket.io-client", "srvx", "web-vitals"], "bin": { "stitchkit": "dist/entrypoints/bin/upgrade-cli.js" } }, "sha512-TisGPGCg8q50wm9uACMAFvMfArL6o2iEU0gqUjQYOrWwrmIoYkY9uTiu6PIfHsKlnKDkDTgbvHX0s90Mvo289w=="],
   }
 }
