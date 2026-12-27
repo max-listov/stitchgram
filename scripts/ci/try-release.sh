@@ -40,7 +40,7 @@ if [ "$(uname -s)" = Darwin ]; then
   done
   expect "$service/Contents/MacOS/stitchgram-launcher" "$(cat "$seen")"
   expect "com.stitchgram.service.programs/stitchgram-service" "$(cat "$seen")"
-  expect 'There is no Telegram session yet' "$(cat "$HOME/Library/Logs/stitchgram-service.log")"
+  expect 'There is no Telegram session yet' "$(cat "$HOME/.local/state/stitchgram/service.log")"
   spctl --assess --type execute --verbose "$service"
   # The archive of the app is only in the program for Apple silicon.
   if [ "$(uname -m)" = arm64 ]; then

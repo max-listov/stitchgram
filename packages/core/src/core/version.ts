@@ -1,1 +1,1 @@
-export const stitchGramVersion = '0.7.5';
+export const stitchGramVersion = '0.7.6';
