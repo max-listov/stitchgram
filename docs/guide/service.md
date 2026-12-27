@@ -3,7 +3,7 @@ title: Install and run the service
 description: Install StitchGram, sign in to Telegram, keep the service running on macOS or Linux and give each client its own profile.
 status: active
 created: 2026-12-22 17:11 +04:00
-updated: 2026-12-26 15:13 +04:00
+updated: 2026-12-27 19:55 +04:00
 type: guide
 ---
 
@@ -184,8 +184,6 @@ The list of processes on a Mac shows these names:
 | `stitchgram-launcher` | Starts the service for launchd and gives it its name and icon in macOS |
 | `stitchgram-service` | The service |
 | `stitchgram-guard` | Ends a command when the service ends |
-
-Up to version 0.7.4 the service of a checkout ran in Bun and kept its configuration in the checkout. The next `bun run service:install` moves the configuration and the sessions to `~/.config/stitchgram`. The checkout keeps its copies until the new service is ready. When both folders have a different configuration, nothing changes.
 
 When a new build does not become ready, `service:install` puts the previous program and its service back and ends with an error. The log has the reason.
 

@@ -1,5 +1,4 @@
-import { installedProgram, repositoryRoot, stateRoot } from '../src/core/paths';
-import { earlierCheckout } from './earlier-checkout';
+import { installedProgram } from '../src/core/paths';
 import {
   buildInstallation,
   installBuild,
@@ -11,8 +10,7 @@ import {
 async function program(): Promise<string[]> {
   if (process.platform !== 'darwin') return [process.execPath, 'src/cli/index.ts'];
   const parts = await buildInstallation();
-  if (isConfigured() || (await earlierCheckout({ from: repositoryRoot, to: stateRoot })))
-    await installBuild(parts);
+  if (isConfigured()) await installBuild(parts);
   else {
     await parts.program(installedProgram);
     await listInstalled();

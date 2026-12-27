@@ -10,7 +10,6 @@ import { migrateRuntimeFolders } from '../src/operator/migrate-folders';
 import { notListed } from '../src/operator/settle';
 import { listInStitchMux } from '../src/programs/stitchmux';
 import { compileCli } from './compile-cli';
-import { earlierCheckout } from './earlier-checkout';
 
 /** Builds the same program as a release, with the DEV icon in both of its apps. */
 export async function buildInstallation({
@@ -38,12 +37,9 @@ export async function buildInstallation({
 
 /** Installs the build as the service of this Mac. A failed build changes nothing. */
 export async function installBuild(parts: ServiceParts, force = false) {
-  const earlier = await earlierCheckout({ from: repositoryRoot, to: stateRoot });
-  await earlier?.move();
   await migrateRuntimeFolders({ cleanLegacyRun: false });
   const result = await macServiceManager({ parts }).install({ force });
   await migrateRuntimeFolders({ cleanLegacyRun: true });
-  await earlier?.forget();
   await listInstalled();
   return result;
 }
