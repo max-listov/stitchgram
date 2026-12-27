@@ -91,7 +91,7 @@ struct AccessView: View {
       if !store.requests.isEmpty {
         SwiftUI.Section("Waiting for you") {
           ForEach(store.requests, id: \.id) { request in
-            RequestRow(store: store, request: request, account: access.keys.first { $0.id == request.key.id }.flatMap { store.name(of: $0.account) }, now: now, isMarked: request.id == marked)
+            requestRow(request, access: access, now: now)
           }
         }
       }
@@ -130,6 +130,16 @@ struct AccessView: View {
       }
     }
     .formStyle(.grouped)
+  }
+
+  private func requestRow(_ request: Approval, access: Access, now: Date) -> some View {
+    let accountId = request.account ?? access.keys.first { $0.id == request.key.id }?.account
+    let accountName = accountId.flatMap { store.name(of: $0) }
+    let accountProfile = accountId.flatMap { id in store.overview?.accounts.first { $0.profile?.id == id }?.profile }
+    let accountLabel = accountProfile.map { profile in
+      profile.username.map { "\(profile.name) (@\($0))" } ?? profile.name
+    } ?? accountName
+    return RequestRow(store: store, request: request, account: accountName, accountLabel: accountLabel, now: now, isMarked: request.id == marked)
   }
 
   /// The keys and the people below belong to one account.

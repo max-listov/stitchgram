@@ -215,6 +215,31 @@ enum Checks: StitchChecks {
     var problems = ProblemWatch()
     _ = problems.take([])
     expect(!asked.isProblem && asked.status == "Asked you" && problems.take([asked]).isEmpty, "a waiting write is not a problem")
+    let sharedBatch = try request("batch-1", key: "operator", [
+      "key": ["id": "operator", "name": "Antigravity · base"],
+      "account": "42",
+      "caller": ["agent": "Antigravity", "project": "base", "session": "m5:base-3"],
+      "operation": "sendMessages",
+      "outsideAllowlist": true,
+      "items": [
+        ["chat": ["id": "1", "title": "WeDo", "username": "wedo"], "message": "Rate for 200?", "outsideAllowlist": true],
+        ["chat": ["id": "2", "title": "Tet", "username": "tet"], "message": "Rate for 200?", "outsideAllowlist": true],
+        ["chat": ["id": "3", "title": "Bull", "username": NSNull()], "message": "Rate for 200?", "outsideAllowlist": false],
+      ],
+      "fields": [["name": "purpose", "value": "Check exchange rates"]],
+    ])
+    expect(sharedBatch.isBatch && sharedBatch.title == "Send 3 messages" && sharedBatch.sharedBatchText == "Rate for 200?", "shared batch request groups text and count")
+    expect(sharedBatch.callerSummary == "Antigravity · base · m5:base-3" && sharedBatch.purposeText == "Check exchange rates" && sharedBatch.hasNewContacts, "batch keeps caller, purpose and new contact badge")
+    expect(sharedBatch.question == "allow sending to 3 chats (WeDo, Tet, +1 more): Rate for 200?", "batch Touch ID prompt names count, chats and shared text")
+    let distinctBatch = try request("batch-2", key: "operator", [
+      "operation": "sendMessages",
+      "items": [
+        ["chat": ["id": "1", "title": "WeDo", "username": "wedo"], "message": "Hi WeDo", "outsideAllowlist": true],
+        ["chat": ["id": "2", "title": "Tet", "username": "tet"], "message": "Hi Tet", "outsideAllowlist": false],
+      ],
+      "fields": [],
+    ])
+    expect(distinctBatch.isBatch && distinctBatch.sharedBatchText == nil && distinctBatch.question == "allow sending 2 messages (WeDo, Tet)", "distinct batch shows per-recipient messages")
   }
 
   static func access() throws {

@@ -34,8 +34,8 @@ export interface StepsSource {
   store: Pick<ActivityStore, 'list' | 'get' | 'asked' | 'listen'>;
   owner: Pick<MacosOwnerAsks, 'isAsking' | 'onChange'>;
   approvals(): Approval[];
-  /** The account that a key opens. */
-  accountOf(keyId: string): string | null;
+  /** The account that an approval targets. */
+  accountOf(approval: Approval): string | null;
   /** The chat behind a name in the journal of one account. */
   chat(
     account: string,
@@ -139,7 +139,7 @@ export function agentSteps(source: StepsSource) {
     });
   const asks = () =>
     source.approvals().flatMap((one) => {
-      const account = source.accountOf(one.key.id);
+      const account = source.accountOf(one);
       if (!account) return [];
       const ask = askOf(one, account, {
         decidable: source.desktop !== null,

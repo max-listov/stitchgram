@@ -44,9 +44,15 @@ export const messageEndpoints = {
   ),
   sendMessage: effect(
     'sendMessage',
-    'Send text now or later, as a reply, a topic message or a comment. Personal recipients must pass the account reply policy.',
+    'Send text now or later, as a reply, a topic message or a comment. Personal recipients outside the allowlist request one-time owner approval (APPROVAL_REQUIRED).',
     messageInputs.sendMessage,
     messageOutputs.sendMessage,
+  ),
+  sendMessages: effect(
+    'sendMessages',
+    'Request one owner approval to send 1..50 messages (same or different text) to any recipients on this account. Wait for the decision with approval_key.',
+    messageInputs.sendMessages,
+    messageOutputs.sendMessages,
   ),
   editMessage: change(
     'editMessage',

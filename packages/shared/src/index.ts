@@ -37,16 +37,28 @@ export {
 } from './client-origin';
 export type { TelegramOperation } from './contract';
 export { telegramContract } from './contract';
-export type { Approval, ChatKey, ChatKeyChat, ChatKeyDraft, ChatKeyUpdate } from './keys';
+export type {
+  Approval,
+  ApprovalCaller,
+  ApprovalRecipient,
+  ChatKey,
+  ChatKeyChat,
+  ChatKeyDraft,
+  ChatKeyUpdate,
+} from './keys';
 export {
   approval,
+  approvalCaller,
+  approvalRecipient,
   chatKey,
+  chatKeyChat,
   chatKeyDraft,
   chatKeyOperations,
   chatKeyToken,
   chatKeyUpdate,
   keyContract,
   keysContract,
+  OPERATOR_APPROVAL_KEY,
 } from './keys';
 export { recipientsContract } from './recipients';
 export type { TelegramButton, TelegramButtonKind } from './schemas/buttons';

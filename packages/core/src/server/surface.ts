@@ -67,6 +67,14 @@ export function telegramSurface(
   ];
   const bot = recorded([scoped?.test]);
   const holder = recorded([chats?.key]);
+  const operatorApprovals: ServiceDef[] = holder.map((keyService) => ({
+    ...keyService,
+    methods: Object.fromEntries(
+      Object.entries(keyService.methods).filter(
+        ([name]) => name === 'approval' || name === 'withdraw',
+      ),
+    ),
+  }));
   const forKeys = (writes: boolean): ServiceDef => ({
     ...account,
     methods: Object.fromEntries(
@@ -86,7 +94,7 @@ export function telegramSurface(
     serverInfo: { name: 'stitchgram', version: stitchGramVersion },
     // Each kind of key lists only the tools that it can call. The server checks every call again.
     surfaces: {
-      operator: { services: operator },
+      operator: { services: [...operator, ...operatorApprovals] },
       bot: { services: bot },
       reader: { services: [forKeys(false), ...holder] },
       writer: { services: [forKeys(true), ...holder] },

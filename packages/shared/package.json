@@ -1,7 +1,7 @@
 {
   "name": "@stitchgram/shared",
   "sdk": {
-    "version": "0.8.2",
+    "version": "0.8.3",
     "peerDependencies": {
       "stitchkit": ">=0.147.0 <0.153.0",
       "zod": "^4.6.7"

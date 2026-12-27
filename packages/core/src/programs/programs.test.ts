@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Approval } from '@stitchgram/shared';
 import { type ActivityStart, ActivityStore } from '../activity/store';
+import { askOf, reasonOf } from './asks';
 import { chatLink } from './chat-link';
 import { openProgramSocket } from './socket';
 import { agentSteps, type StepsSource } from './steps';
@@ -276,7 +277,7 @@ test('the step of a write that asked tells the decision and then how the write e
 
 test('every conversation with a waiting write is told, and a call that changes none is not', async () => {
   const { store, approvals, read } = await open({
-    accountOf: (key) => (key === 'key-1' ? 'main' : null),
+    accountOf: (one) => (one.key.id === 'key-1' ? 'main' : null),
   });
   const next = await read('waiting');
   expect(await next()).toEqual({ waiting: [] });
@@ -426,6 +427,74 @@ test('a home folder whose socket path exceeds the unix limit fails cleanly witho
     reason: expect.stringContaining('sun_path'),
   });
   expect(unlistFromStitchMux(program, deepHome)).toEqual({ status: 'absent' });
+});
+
+test('batch sendMessages approvals format shared and per-recipient details and Touch ID reasons cleanly', () => {
+  const sharedBatch: Approval = {
+    ...waiting,
+    id: 'batch-1',
+    key: { id: 'operator', name: 'Antigravity · base' },
+    account: '100',
+    caller: { agent: 'Antigravity', project: 'base', session: 'm5:base-3' },
+    operation: 'sendMessages',
+    outsideAllowlist: true,
+    items: [
+      {
+        chat: { id: '1', title: 'WeDo', username: 'wedo' },
+        message: 'Rate for 200?',
+        outsideAllowlist: true,
+      },
+      {
+        chat: { id: '2', title: 'Tet', username: 'tet' },
+        message: 'Rate for 200?',
+        outsideAllowlist: true,
+      },
+      {
+        chat: { id: '3', title: 'Bull', username: null },
+        message: 'Rate for 200?',
+        outsideAllowlist: false,
+      },
+    ],
+    fields: [{ name: 'purpose', value: 'Ask exchange rates' }],
+    messages: [],
+  };
+  const sharedAsk = askOf(sharedBatch, 'main', { decidable: true, deciding: false });
+  expect(sharedAsk).toMatchObject({
+    request: 'Send 3 messages: Ask exchange rates',
+    site: 'WeDo, Tet, +1 more',
+    details: [
+      { label: 'Message', value: 'Rate for 200?' },
+      { label: 'Recipients (3)', value: 'WeDo (@wedo) [new], Tet (@tet) [new], Bull' },
+      { label: 'Caller', value: 'Antigravity · base · m5:base-3' },
+    ],
+  });
+  expect(reasonOf(sharedBatch)).toBe(
+    'allow sending to 3 chats (WeDo, Tet, +1 more): Rate for 200?',
+  );
+
+  const distinctBatch: Approval = {
+    ...sharedBatch,
+    id: 'batch-2',
+    items: [
+      {
+        chat: { id: '1', title: 'WeDo', username: 'wedo' },
+        message: 'Hi WeDo',
+        outsideAllowlist: true,
+      },
+      {
+        chat: { id: '2', title: 'Tet', username: 'tet' },
+        message: 'Hi Tet',
+        outsideAllowlist: false,
+      },
+    ],
+  };
+  const distinctAsk = askOf(distinctBatch, 'work', { decidable: true, deciding: false });
+  expect(distinctAsk.details).toEqual([
+    { label: 'WeDo (@wedo) [new]', value: 'Hi WeDo' },
+    { label: 'Tet (@tet)', value: 'Hi Tet' },
+    { label: 'Caller', value: 'Antigravity · base · m5:base-3' },
+  ]);
+  expect(reasonOf(distinctBatch)).toBe('allow sending 2 messages (WeDo, Tet)');
 });
 
 test('code from a checkout is in no list', async () => {

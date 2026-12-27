@@ -14,6 +14,8 @@ interface KeyRule<K extends TelegramOperation> {
   touches?: FieldOf<K>;
   /** The IDs belong to the list of scheduled messages and not to the history. */
   scheduled?: true;
+  /** Sends a batch of 1..N messages under a single owner approval. */
+  batch?: true;
 }
 
 /**
@@ -35,6 +37,7 @@ export const keyRules: { readonly [K in TelegramOperation]: KeyRule<K> | 'closed
   getButtons: { chats: ['channel'] },
   listScheduled: { chats: ['channel'] },
   sendMessage: { chats: ['channel'], closed: ['commentOn'], reaches: 'channel' },
+  sendMessages: { chats: [], batch: true },
   sendPoll: { chats: ['channel'], reaches: 'channel' },
   editMessage: {
     chats: ['channel'],

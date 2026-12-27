@@ -51,11 +51,12 @@ export async function twoAccounts({
   const keyStore = new ChatKeyStore(':memory:', () => time.now);
   followDecisions(store, keyStore);
   let calls: ServiceDef | undefined;
+  let allAccounts: Array<{ name: string; id: string | null }> = [];
   const claim = accountClaims();
   const clients = {
     main: offlineClient(answer),
     work: offlineClient(
-      undefined,
+      answer,
       new Api.User({
         id: bigInt(workUser),
         accessHash: bigInt(1),
@@ -75,13 +76,27 @@ export async function twoAccounts({
       journal: { store, accounts: () => [] },
       keys: {
         store: keyStore,
-        call: async (operation, ctx) => calls?.methods[operation]?.handler(ctx),
+        call: async (operation, ctx, accountId) => {
+          if (accountId && ctx.principal && typeof ctx.principal === 'object') {
+            const target = allAccounts.find(({ id }) => id === accountId);
+            if (!target)
+              throw new Error(
+                `The account ${accountId} of this approval is not connected`,
+              );
+            return calls?.methods[operation]?.handler({
+              ...ctx,
+              accounts: [target.name],
+            });
+          }
+          return calls?.methods[operation]?.handler(ctx);
+        },
         trusted: async (request) => request?.headers.get('x-fixture-app') === 'yes',
       },
       createClient: async () => (main ? clients.main : clients.work).client,
     });
   const main = account(mainFiles, true);
   const work = account(workFiles, false);
+  allAccounts = [main, work];
   const services = main.open(await main.connect(), run, run);
   if (connectWork) work.open(await work.connect(), run, run);
   const router = accountRouter([main, work], {
@@ -153,6 +168,7 @@ export async function twoAccounts({
     return { status: response.status, text: await response.text() };
   };
   return {
+    root,
     clients,
     send,
     store,

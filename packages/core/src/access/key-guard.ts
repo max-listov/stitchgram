@@ -1,8 +1,13 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { basename } from 'node:path';
 import {
   type Approval,
+  type ApprovalCaller,
+  type ApprovalRecipient,
   type ChatKey,
   type ChatKeyChat,
   messageSchema,
+  OPERATOR_APPROVAL_KEY,
   telegramContract,
   telegramInputs,
   telegramOutputs,
@@ -16,8 +21,10 @@ import { callOriginOf } from '../activity/journal';
 import { bareName, type KnownPeer, type KnownPeers } from '../activity/peers';
 import { HttpError, notUsable } from '../core/errors';
 import type { VisibleChats } from '../service/operations';
+import { normalizeBatchMessages, scheduleSeconds } from '../service/send';
 import { selectMessageButton } from '../telegram/buttons';
 import { privateFields } from '../telegram/private-fields';
+import { withApprovedRecipients } from '../telegram/send-policy';
 import { SERVICE_CHAT } from '../telegram/service-chat';
 import { keyRules } from './key-rules';
 import type { ChatKeyStore } from './key-store';
@@ -40,8 +47,9 @@ const refuse = (
   });
 const chatClosed = () => refuse('KEY_CHAT_CLOSED', 'This key does not open this chat.');
 
-/** Calls that the owner allowed. The service makes these contexts itself, so a caller cannot imitate one. */
-const allowed = new WeakSet<object>();
+/** Runs only inside `runApproved`. Survives context cloning in routers/recorders and cannot be forged externally. */
+const approvedCall = new AsyncLocalStorage<boolean>();
+const isApprovedCall = () => approvedCall.getStore() === true;
 
 type Fields = Record<string, unknown>;
 const fields = z.record(z.string(), z.unknown());
@@ -86,17 +94,43 @@ function withoutPrivate(value: unknown): unknown {
   );
 }
 
+/** Extracts human-readable caller metadata (agent, project, session) from the request origin. */
+function callerOf(ctx: RuntimeContext): ApprovalCaller | null {
+  const origin = callOriginOf(ctx);
+  const client = origin.client;
+  const agent =
+    client?.harness ??
+    ctx.mcp?.clientInfo?.name ??
+    client?.app ??
+    origin.process?.command ??
+    null;
+  const project = client?.cwd ? basename(client.cwd) || null : null;
+  const session = client?.session ?? null;
+  if (!agent && !project && !session) return null;
+  return { agent, project, session };
+}
+
+export interface InspectedRecipient {
+  id: string;
+  title: string;
+  username: string | null;
+  personal: boolean;
+  outsideAllowlist: boolean;
+}
+
 export interface KeyGuardSource {
   store: ChatKeyStore;
   accountId: string;
   peers: Pick<KnownPeers, 'get' | 'id'>;
   /** Asks Telegram who has this username. */
   findUsername(username: string): Promise<KnownPeer | null>;
-  /** Refuses a person outside the account's recipient list. */
-  assertRecipient(id: string): Promise<void>;
+  /** Resolves a recipient and reports whether it is a personal contact outside the account's allowlist. */
+  inspectRecipient(id: string | number): Promise<InspectedRecipient>;
+  /** Verifies that quoted message IDs belong to the target chat. */
+  checkQuoted?(id: string, messageIds: number[]): Promise<void>;
 }
 
-/** The account service for every caller. The owner passes; a key reaches only its chats. */
+/** The account service for every caller. Enforces chat keys, one-time approvals for new personal recipients, and 1..N batch sends. */
 export function guardChatKeys(service: ServiceDef, source: KeyGuardSource): ServiceDef {
   const { store, peers } = source;
 
@@ -125,11 +159,11 @@ export function guardChatKeys(service: ServiceDef, source: KeyGuardSource): Serv
     if (id === undefined || id === SERVICE_CHAT) throw chatClosed();
     return id;
   }
-  const describe = (key: ChatKey, id: string): ChatKeyChat => {
+  const describe = (key: ChatKey | null, id: string): ChatKeyChat => {
     const peer = peers.get(id);
     return peer
       ? { id, title: peer.title, username: peer.username }
-      : (key.chats?.find((chat) => chat.id === id) ?? { id, title: id, username: null });
+      : (key?.chats?.find((chat) => chat.id === id) ?? { id, title: id, username: null });
   };
   /** The messages that the owner decides about. An ID from another chat fails here. */
   async function preview(
@@ -187,31 +221,47 @@ export function guardChatKeys(service: ServiceDef, source: KeyGuardSource): Serv
       throw error;
     }
   }
-  async function ask(
+  async function askSingle(
     ctx: RuntimeContext,
-    key: ChatKey,
+    key: ChatKey | null,
     operation: string,
     { rule, input: schema }: OpenOperation,
     asked: Fields,
+    inspected?: InspectedRecipient,
   ) {
+    const keyId = key?.id ?? OPERATOR_APPROVAL_KEY;
     // A key without room gets its refusal before Telegram is asked anything.
-    store.admit(key.id);
-    if (rule.reaches) await source.assertRecipient(String(asked[rule.reaches]));
+    store.admit(keyId);
+    const recipient =
+      inspected ??
+      (rule.reaches
+        ? await source.inspectRecipient(String(asked[rule.reaches]))
+        : undefined);
     const messages = rule.touches
       ? await preview(ctx, asked[rule.touches], asked, rule.scheduled)
       : [];
     const pressed = operation === 'clickButton' ? await button(ctx, asked) : null;
-    const input: Fields = pressed?.input ?? asked;
+    const baseInput: Fields = pressed?.input ?? asked;
+    const input: Fields =
+      recipient && rule.reaches
+        ? { ...baseInput, [rule.reaches]: recipient.id }
+        : baseInput;
     const shown: Fields = pressed
       ? { messageId: input.messageId, button: pressed.label }
       : input;
     const { to = input.channel, from } = input;
-    const { id, expiresAt } = store.ask(key.id, {
+    const chat: ChatKeyChat = recipient
+      ? { id: recipient.id, title: recipient.title, username: recipient.username }
+      : describe(key, String(to));
+    const { id, expiresAt } = store.ask(keyId, {
+      account: source.accountId,
+      caller: callerOf(ctx),
+      outsideAllowlist: recipient?.outsideAllowlist ?? false,
       operation,
       input,
       messages,
       conversation: callOriginOf(ctx).client?.conversation ?? null,
-      chat: describe(key, String(to)),
+      chat,
       fields: [
         ...(from === undefined
           ? []
@@ -231,7 +281,89 @@ export function guardChatKeys(service: ServiceDef, source: KeyGuardSource): Serv
     });
     return refuse(
       'APPROVAL_REQUIRED',
-      `The owner must approve this write. Do not repeat it: the service sends it after the approval. Read the result with approvalId ${id}.`,
+      `The owner must approve this write. Do not repeat it: the service sends it after the approval. Wait for the result with approval_key and approvalId ${id}.`,
+      403,
+      { approvalId: id, expiresAt },
+    );
+  }
+
+  /** Creates a single approval covering 1..50 messages (same or per-recipient texts) to any resolved recipients. */
+  async function askBatch(ctx: RuntimeContext, key: ChatKey | null, rawInput: unknown) {
+    const keyId = key?.id ?? OPERATOR_APPROVAL_KEY;
+    store.admit(keyId);
+    const parsed = telegramInputs.sendMessages.parse(rawInput);
+    const normalized = normalizeBatchMessages(parsed);
+    const approvalItems: ApprovalRecipient[] = [];
+    const resolvedItems: Array<{
+      channel: string;
+      message: string;
+      parseMode?: 'html' | 'markdown';
+      replyTo?: number;
+      topicId?: number;
+      silent: boolean;
+      scheduleAt?: string;
+      linkPreview: boolean;
+    }> = [];
+    for (const item of normalized) {
+      scheduleSeconds(item.scheduleAt);
+      const target = key ? await chatId(key, item.channel) : item.channel;
+      const recipient = await source.inspectRecipient(target);
+      if (key && recipient.id === SERVICE_CHAT) throw chatClosed();
+      const quoted = [item.replyTo, item.topicId].filter(
+        (msgId): msgId is number => msgId !== undefined,
+      );
+      if (quoted.length && source.checkQuoted) {
+        await source.checkQuoted(recipient.id, quoted);
+      }
+      approvalItems.push({
+        chat: {
+          id: recipient.id,
+          title: recipient.title,
+          username: recipient.username,
+        },
+        message: item.message,
+        outsideAllowlist: recipient.outsideAllowlist,
+      });
+      resolvedItems.push({
+        channel: recipient.id,
+        message: item.message,
+        ...(item.parseMode ? { parseMode: item.parseMode } : {}),
+        ...(item.replyTo !== undefined ? { replyTo: item.replyTo } : {}),
+        ...(item.topicId !== undefined ? { topicId: item.topicId } : {}),
+        silent: item.silent,
+        ...(item.scheduleAt !== undefined ? { scheduleAt: item.scheduleAt } : {}),
+        linkPreview: item.linkPreview,
+      });
+    }
+    const first = approvalItems[0];
+    if (!first)
+      throw refuse('VALIDATION_ERROR', 'At least one message is required.', 400);
+    const storedInput = {
+      items: resolvedItems,
+      ...(parsed.purpose ? { purpose: parsed.purpose } : {}),
+    };
+    const extraFields: Array<{ name: string; value: string }> = [];
+    if (parsed.purpose) extraFields.push({ name: 'purpose', value: parsed.purpose });
+    if (parsed.scheduleAt)
+      extraFields.push({ name: 'scheduleAt', value: parsed.scheduleAt });
+    if (parsed.silent) extraFields.push({ name: 'silent', value: 'true' });
+    if (parsed.parseMode)
+      extraFields.push({ name: 'parseMode', value: parsed.parseMode });
+    const { id, expiresAt } = store.ask(keyId, {
+      account: source.accountId,
+      caller: callerOf(ctx),
+      outsideAllowlist: approvalItems.some((item) => item.outsideAllowlist),
+      items: approvalItems,
+      operation: 'sendMessages',
+      input: storedInput,
+      messages: [],
+      conversation: callOriginOf(ctx).client?.conversation ?? null,
+      chat: first.chat,
+      fields: extraFields,
+    });
+    return refuse(
+      'APPROVAL_REQUIRED',
+      `The owner must approve sending ${approvalItems.length} message${approvalItems.length === 1 ? '' : 's'}. Do not repeat this call: the service sends the approved batch itself. Wait for the result with approval_key and approvalId ${id}.`,
       403,
       { approvalId: id, expiresAt },
     );
@@ -246,7 +378,36 @@ export function guardChatKeys(service: ServiceDef, source: KeyGuardSource): Serv
           ...method,
           async handler(ctx: RuntimeContext) {
             const principal = principalOf(ctx);
-            if (principal?.kind === 'operator') return method.handler(ctx);
+            if (principal?.kind === 'operator') {
+              if (name === 'sendMessages' && !isApprovedCall()) {
+                throw await askBatch(ctx, null, ctx.input);
+              }
+              if (name === 'sendMessage' && !isApprovedCall()) {
+                const parsed = telegramInputs.sendMessage.parse(ctx.input);
+                const recipient = await source.inspectRecipient(parsed.channel);
+                if (recipient.outsideAllowlist) {
+                  scheduleSeconds(parsed.scheduleAt);
+                  const quoted = [parsed.replyTo, parsed.topicId].filter(
+                    (msgId): msgId is number => msgId !== undefined,
+                  );
+                  if (quoted.length && source.checkQuoted) {
+                    await source.checkQuoted(recipient.id, quoted);
+                  }
+                  const found = operationOf(name);
+                  if (found) {
+                    throw await askSingle(
+                      ctx,
+                      null,
+                      name,
+                      found,
+                      { ...fields.parse(ctx.input) },
+                      recipient,
+                    );
+                  }
+                }
+              }
+              return method.handler(ctx);
+            }
             if (principal?.kind !== 'chats')
               throw refuse('FORBIDDEN', 'This key does not open account operations.');
             const key = store.current(principal.keyId);
@@ -259,6 +420,11 @@ export function guardChatKeys(service: ServiceDef, source: KeyGuardSource): Serv
             const { rule, write } = found;
             if (write && key.writing === 'deny')
               throw refuse('KEY_READ_ONLY', 'This key can only read.');
+            if (rule.batch) {
+              if (!isApprovedCall()) throw await askBatch(ctx, key, ctx.input);
+              store.spend(key.id, true);
+              return withoutPrivate(await method.handler(ctx));
+            }
             const input: Fields = { ...fields.parse(ctx.input) };
             const closed = (rule.closed ?? []).filter(
               (field) => input[field] !== undefined,
@@ -270,8 +436,15 @@ export function guardChatKeys(service: ServiceDef, source: KeyGuardSource): Serv
               );
             for (const field of rule.chats)
               input[field] = await chatId(key, input[field]);
-            if (write && key.writing === 'ask' && !allowed.has(ctx))
-              throw await ask(ctx, key, name, found, input);
+            if (write && !isApprovedCall()) {
+              const inspected =
+                name === 'sendMessage' && rule.reaches
+                  ? await source.inspectRecipient(String(input[rule.reaches]))
+                  : undefined;
+              if (key.writing === 'ask' || inspected?.outsideAllowlist) {
+                throw await askSingle(ctx, key, name, found, input, inspected);
+              }
+            }
             store.spend(key.id, write);
             const visible: VisibleChats = (id) =>
               key.chats ? key.chats.some((chat) => chat.id === id) : id !== SERVICE_CHAT;
@@ -283,26 +456,33 @@ export function guardChatKeys(service: ServiceDef, source: KeyGuardSource): Serv
   };
 }
 
-/** Makes one allowed call as its key, so the key, its chats, its limits and the recipient list are checked again. */
+/** Makes one allowed call as its caller, with one-time recipient bypass (never mutating replyAllowlist). */
 export async function runApproved(
   store: ChatKeyStore,
   id: string,
-  call: (operation: string, ctx: RuntimeContext) => Promise<unknown>,
+  call: (
+    operation: string,
+    ctx: RuntimeContext,
+    accountId: string | null,
+  ) => Promise<unknown>,
 ): Promise<Approval> {
   const { approval, input } = store.decide(id, true);
   const ctx: RuntimeContext = {
     params: undefined,
     input,
     source: 'http',
-    principal: { kind: 'chats', keyId: approval.key.id },
+    principal:
+      approval.key.id === OPERATOR_APPROVAL_KEY
+        ? { kind: 'operator' }
+        : { kind: 'chats', keyId: approval.key.id },
   };
-  allowed.add(ctx);
   try {
-    return store.finish(id, {
-      state: 'succeeded',
-      code: null,
-      result: await call(approval.operation, ctx),
-    });
+    const result = await approvedCall.run(true, () =>
+      withApprovedRecipients(() =>
+        call(approval.operation, ctx, approval.account ?? null),
+      ),
+    );
+    return store.finish(id, { state: 'succeeded', code: null, result });
   } catch (error) {
     const { outcome, code } = failureOf(error, 'effect');
     return store.finish(id, {

@@ -261,7 +261,7 @@ final class ServiceStore {
     let decided = try await changeAccess(Self.explained) { try await self.client().keys.decide(input: .init(id: request.id, allow: allow)) }
     guard allow, decided.state != .succeeded else { return }
     let sent = decided.state == .unknown ? "Telegram did not confirm it. Check the chat." : "It was not sent."
-    throw AccessRefusal(reason: "\(request.title) · \(request.chat.title): \(decided.code.flatMap(Entry.explain) ?? sent)")
+    throw AccessRefusal(reason: "\(request.title) · \(request.recipientSummary): \(decided.code.flatMap(Entry.explain) ?? sent)")
   }
   private static let explained: [StitchServerError.Code: String] = {
     var reasons: [StitchServerError.Code: String] = [:]

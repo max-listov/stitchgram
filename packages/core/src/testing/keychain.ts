@@ -1,17 +1,9 @@
-import { dlopen } from 'bun:ffi';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { $ } from 'bun';
+import { refuseKeychainWindows } from '../core/session';
 
-/** From here on every question of the macOS keychain in this process is a refusal. A test must not open a window. */
-export function refuseKeychainWindows(): void {
-  if (process.platform !== 'darwin') return;
-  const { symbols } = dlopen('/System/Library/Frameworks/Security.framework/Security', {
-    SecKeychainSetUserInteractionAllowed: { args: ['bool'], returns: 'i32' },
-  });
-  if (symbols.SecKeychainSetUserInteractionAllowed(false) !== 0)
-    throw new Error('macOS could still open a window');
-}
+export { refuseKeychainWindows };
 
 /** Makes the keychain of a process whose HOME is a temporary folder. The one of the person stays out of reach. */
 export async function temporaryKeychain(path: string): Promise<void> {

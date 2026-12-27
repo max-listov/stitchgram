@@ -122,6 +122,7 @@ export function telegramService(
     getButtons: on('getButtons'),
     listScheduled: on('listScheduled'),
     sendMessage: on('sendMessage'),
+    sendMessages: on('sendMessages'),
     editMessage: on('editMessage'),
     deleteMessages: on('deleteMessages'),
     deleteScheduled: on('deleteScheduled'),

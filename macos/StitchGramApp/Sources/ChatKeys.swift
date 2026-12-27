@@ -87,7 +87,33 @@ extension API.Writing {
 }
 
 extension Approval {
+  var batchItems: [API.ApprovalItem] { items ?? [] }
+  var isBatch: Bool { batchItems.count > 1 }
+  var sharedBatchText: String? {
+    guard batchItems.count > 1, let first = batchItems.first?.message else { return nil }
+    return batchItems.allSatisfy { $0.message == first } ? first : nil
+  }
+  var hasNewContacts: Bool {
+    outsideAllowlist == true || batchItems.contains { $0.outsideAllowlist }
+  }
+  var recipientSummary: String {
+    guard isBatch else { return chat.title }
+    let shown = batchItems.prefix(2).map(\.chat.title)
+    let more = batchItems.count - shown.count
+    return more > 0 ? "\(shown.joined(separator: ", ")), +\(more) more" : shown.joined(separator: ", ")
+  }
+  var callerSummary: String {
+    if let caller {
+      let parts = [caller.agent, caller.project, caller.session].compactMap { $0 }.filter { !$0.isEmpty }
+      if !parts.isEmpty { return parts.joined(separator: " · ") }
+    }
+    return key.name
+  }
+  var purposeText: String? { fields.first { $0.name == "purpose" }?.value }
   var title: String {
+    if operation == "sendMessages", !batchItems.isEmpty {
+      return batchItems.count == 1 ? "Send message" : "Send \(batchItems.count) messages"
+    }
     if operation == "pinMessage", fields.contains(where: { $0.name == "pinned" && $0.value == "false" }) { return "Unpin message" }
     return (Verb.known[operation] ?? Verb.named(operation)).attempt
   }
@@ -96,14 +122,24 @@ extension Approval {
   var text: String? { fields.first { Self.texts.contains($0.name) }?.value }
   /// What the system asks the owner. The text is in it, because a program outside can bring this question too.
   var question: String {
-    let told = text ?? messages.first?.text ?? ""
+    if isBatch {
+      if let shared = sharedBatchText {
+        let words = shared.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let part = words.count > 120 ? words.prefix(120) + "…" : words[...]
+        return "allow sending to \(batchItems.count) chats (\(recipientSummary)): \(part)"
+      }
+      return "allow sending \(batchItems.count) messages (\(recipientSummary))"
+    }
+    let told = batchItems.first?.message ?? text ?? messages.first?.text ?? ""
     let words = told.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     let part = words.count > 120 ? words.prefix(120) + "…" : words[...]
     return "allow “\(title)” in \(chat.title)" + (part.isEmpty ? "" : ": \(part)")
   }
   /// Everything else that the call has, so the owner allows nothing unseen.
   var details: [API.ApprovalField] {
-    fields.filter { !Self.texts.contains($0.name) && $0.name != "messageIds" && $0.name != "messageId" || hidden($0) }
+    fields.filter {
+      $0.name != "purpose" && (!Self.texts.contains($0.name) && $0.name != "messageIds" && $0.name != "messageId" || hidden($0))
+    }
   }
   /// The IDs of messages without a preview must stay visible.
   private func hidden(_ field: API.ApprovalField) -> Bool {

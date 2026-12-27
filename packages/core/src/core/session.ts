@@ -1,6 +1,9 @@
+import { dlopen } from 'bun:ffi';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { open, rm } from 'node:fs/promises';
+import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { MAIN_ACCOUNT, type SessionProblem } from '@stitchgram/shared';
 import { isOwnerOnly, writeFileAtomic } from 'stitchkit/files';
@@ -106,6 +109,45 @@ const unreadable = (cause?: unknown) =>
 const SERVICE = 'StitchGram';
 const NOT_FOUND = 44;
 
+let interactionDisabled = false;
+/** Disables macOS SecurityAgent interactive prompts in this process so a foreign HOME never opens a system dialog. */
+export function refuseKeychainWindows(): void {
+  if (process.platform !== 'darwin' || interactionDisabled) return;
+  const { symbols } = dlopen('/System/Library/Frameworks/Security.framework/Security', {
+    SecKeychainSetUserInteractionAllowed: { args: ['bool'], returns: 'i32' },
+  });
+  if (symbols.SecKeychainSetUserInteractionAllowed(false) !== 0)
+    throw new Error('macOS could still open a window');
+  interactionDisabled = true;
+}
+
+/** Checks that the current HOME actually has a user default keychain on disk without triggering macOS UI dialogs. */
+export async function hasUserKeychain(): Promise<boolean> {
+  if (process.platform !== 'darwin') return false;
+  const home = homedir();
+  if (!existsSync(join(home, 'Library', 'Keychains'))) return false;
+  const child = spawn('/usr/bin/security', ['default-keychain', '-d', 'user'], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: 5_000,
+  });
+  const chunks: Buffer[] = [];
+  child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk));
+  const [code] = await once(child, 'close');
+  if (code !== 0) return false;
+  const path = Buffer.concat(chunks).toString('utf8').trim().replace(/^"|"$/g, '');
+  return path.length > 0 && existsSync(path);
+}
+
+async function requireUserKeychain(): Promise<void> {
+  if (!(await hasUserKeychain())) {
+    throw new SessionRejected(
+      'SESSION_LOCKED',
+      'macOS has no login keychain in this HOME directory. Run this command with your own account HOME, or create and unlock a keychain first.',
+    );
+  }
+  if (homedir() !== userInfo().homedir) refuseKeychainWindows();
+}
+
 /**
  * An item that only this program reads without a question from macOS. `earlier` is the file of versions up to 0.3.1.
  * It is read first and stays until the service of this version is ready, because an update that fails goes back.
@@ -116,9 +158,18 @@ export function keychainSession(
   secrets: SecretStore = Bun.secrets,
 ): SessionStore {
   const item = { service: SERVICE, name };
-  const load = async () => (await unlocked(secrets.get(item))) ?? '';
+  const usesSystemKeychain = secrets === Bun.secrets;
+  const guardKeychain = async () => {
+    if (usesSystemKeychain) await requireUserKeychain();
+  };
+  const load = async () => {
+    await guardKeychain();
+    return (await unlocked(secrets.get(item))) ?? '';
+  };
   return {
-    exists: async () => (await earlier.exists()) || (await inKeychain(name)),
+    exists: async () =>
+      (await earlier.exists()) ||
+      ((!usesSystemKeychain || (await hasUserKeychain())) && (await inKeychain(name))),
     read: async (allowOpen) => (await earlier.read(allowOpen)) || (await load()),
     async write(session) {
       if ((await load()) !== session) {
@@ -129,10 +180,12 @@ export function keychainSession(
     },
     forgetEarlier: earlier.remove,
     async remove() {
+      await guardKeychain();
       await unlocked(secrets.delete(item));
       await earlier.remove();
     },
     async check() {
+      await guardKeychain();
       const trial = { service: SERVICE, name: `${name}, check` };
       await unlocked(secrets.set({ ...trial, value: 'check' }));
       await unlocked(secrets.delete(trial));

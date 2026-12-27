@@ -81,12 +81,35 @@ const approvalState = z.enum([
   'expired',
   'withdrawn',
 ]);
-/** One write that waits for the owner, or the trace of a decided one without its content. */
+export const OPERATOR_APPROVAL_KEY = 'operator';
+
+export const approvalCaller = z.object({
+  agent: z.string().nullable(),
+  project: z.string().nullable(),
+  session: z.string().nullable(),
+});
+export const approvalRecipient = z.object({
+  chat: chatKeyChat,
+  /** Message text for this recipient. */
+  message: z.string(),
+  /** True when the recipient is a personal contact outside the account's reply allowlist. */
+  outsideAllowlist: z.boolean(),
+});
+
+/** One write (or batch of messages) that waits for the owner, or the trace of a decided one without its content. */
 export const approval = z.object({
   id: z.string(),
   key: z.object({ id: z.string(), name: z.string() }),
+  /** Telegram user ID of the account that will perform the write. */
+  account: z.string().nullish(),
+  /** Who asked for this write (agent, project, session). */
+  caller: approvalCaller.nullish(),
   operation: z.string(),
   chat: chatKeyChat,
+  /** True when the single target chat is a personal contact outside replyAllowlist. */
+  outsideAllowlist: z.boolean().optional(),
+  /** Batch recipients and texts (for sendMessages). Empty after the decision or for single-chat writes. */
+  items: z.array(approvalRecipient).optional(),
   /** What the call will do, as the caller wrote it. Empty after the decision. */
   fields: z.array(z.object({ name: z.string(), value: z.string() })),
   /** The existing messages that the call touches. Empty after the decision. */
@@ -102,12 +125,11 @@ export type ChatKeyDraft = z.output<typeof chatKeyDraft>;
 export type ChatKeyUpdate = z.output<typeof chatKeyUpdate>;
 export type ChatKeyChat = z.infer<typeof chatKeyChat>;
 export type ChatKey = z.infer<typeof chatKey>;
+export type ApprovalCaller = z.infer<typeof approvalCaller>;
+export type ApprovalRecipient = z.infer<typeof approvalRecipient>;
 export type Approval = z.infer<typeof approval>;
 
 const owner = createContractFactory<'account'>().configure({
-  toolExposure: { default: ['HTTP'] },
-}).defineContract;
-const holder = createContractFactory<'chats'>().configure({
   toolExposure: { default: ['HTTP'] },
 }).defineContract;
 const telegram = createContractFactory<'telegram'>().configure({
@@ -174,8 +196,8 @@ export const keysContract = owner(
   },
 );
 
-export const keyContract = holder(
-  { prefix: 'key', scope: 'chats' },
+export const keyContract = telegram(
+  { prefix: 'key', scope: 'telegram' },
   {
     status: {
       method: 'POST',
@@ -188,7 +210,7 @@ export const keyContract = holder(
     approval: {
       method: 'POST',
       path: '/approval',
-      desc: "Wait for the owner's decision about your write. The service sends an allowed write itself; do not repeat the call.",
+      desc: "Wait for the owner's decision about your write or batch send. The service sends an allowed write itself; do not repeat the call.",
       input: z.strictObject({
         id: z.uuid().describe('approvalId from the APPROVAL_REQUIRED refusal'),
         waitSeconds: z.number().int().min(0).max(60).default(25),
@@ -234,6 +256,7 @@ export const chatKeyOperations = telegram(
     getButtons: messageEndpoints.getButtons,
     listScheduled: messageEndpoints.listScheduled,
     sendMessage: messageEndpoints.sendMessage,
+    sendMessages: messageEndpoints.sendMessages,
     sendPoll: messageEndpoints.sendPoll,
     editMessage: messageEndpoints.editMessage,
     deleteMessages: messageEndpoints.deleteMessages,

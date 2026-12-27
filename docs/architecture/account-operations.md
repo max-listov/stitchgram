@@ -1,12 +1,12 @@
 # Account operations
 
-The [account contract](../../packages/shared/src/contract.ts) defines 54 operations. Each one is an HTTP route, an MCP tool, a CLI command and an SDK method with the same name, input and result. `stitchgram <operation> --help` prints the fields.
+The [account contract](../../packages/shared/src/contract.ts) defines 55 operations. Each one is an HTTP route, an MCP tool, a CLI command and an SDK method with the same name, input and result. `stitchgram <operation> --help` prints the fields.
 
 | Task | Operations |
 | --- | --- |
 | Find a person or a chat | `getMe`, `getChat`, `findChats`, `iterDialogs`, `unreadDialogs`, `listContacts`, `listMembers`, `listTopics` |
 | Read messages | `iterMessages`, `saveHistory`, `getMessages`, `searchGlobal`, `waitForMessage`, `getButtons`, `listScheduled` |
-| Write | `sendMessage`, `sendFile`, `sendAlbum`, `sendPoll`, `saveDraft`, `editMessage`, `forwardMessages`, `copyChannel` |
+| Write | `sendMessage`, `sendMessages`, `sendFile`, `sendAlbum`, `sendPoll`, `saveDraft`, `editMessage`, `forwardMessages`, `copyChannel` |
 | Act on a message | `react`, `pinMessage`, `markRead`, `clickButton`, `deleteMessages`, `deleteScheduled` |
 | Manage chats | `createChat`, `updateChat`, `setChatPhoto`, `updateDialog`, `joinChat`, `leaveChat`, `setMember`, `createInviteLink` |
 | Work with files and archives | `downloadMedia`, `transcribeMessages`, `downloadProfilePhoto`, `savePost`, `sendFolder`, `editFolder`, `syncMeta`, `scrapeChannel`, `archiveChannel`, `refreshArchive`, `archiveComments`, `verifyArchive`, `transcribeArchive` |
@@ -24,7 +24,8 @@ These refusals have a fixed text. They never repeat the chat, the message or the
 | `PEER_INVALID` · 400 | The chat is empty or is neither a numeric ID nor a username. |
 | `PEER_NOT_FOUND` · 404 | The account cannot find the chat. A numeric ID works only for a chat that the account has already seen. |
 | `MESSAGE_NOT_FOUND` · 404 | The chat has no such message. |
-| `RECIPIENT_NOT_ALLOWED` · 403 | The person is not in the [list of people](stitchkit-foundation.md#destination-policy) who can get messages. |
+| `RECIPIENT_NOT_ALLOWED` · 403 | The person is not in the [list of people](stitchkit-foundation.md#destination-policy) who can get messages without one-time approval. |
+| `APPROVAL_REQUIRED` · 403 | The write or 1..50 message batch (`sendMessages`, or `sendMessage` to a personal contact outside the allowlist) waits for one-time owner approval. Wait for the result with `approval_key` and the returned `approvalId`. |
 | `BUTTON_NOT_FOUND` · 404, `BUTTON_CHANGED` · 409, `BUTTON_AMBIGUOUS` · 409 | [Read the buttons](message-buttons.md) again and choose one. |
 | `BUTTON_SELECTOR_INVALID` · 400, `BUTTON_NOT_SUPPORTED` · 400 | The call names no button, more than one, or a type that cannot be pressed. |
 | `PATH_NOT_ABSOLUTE` · 400, `PATH_NOT_ALLOWED` · 400 | Use an absolute path outside the folder with the service configuration. |

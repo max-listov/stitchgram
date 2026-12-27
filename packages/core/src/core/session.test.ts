@@ -100,6 +100,45 @@ test('a session moves into the keychain, and its file stays until the service is
 });
 
 test.if(process.platform === 'darwin')(
+  'a foreign HOME without a keychain refuses cleanly in CLI without opening macOS Keychain dialogs',
+  async () => {
+    const probe = `
+      import { accountSessions, hasUserKeychain } from ${JSON.stringify(join(import.meta.dir, 'session.ts'))};
+      const session = accountSessions(${JSON.stringify(root)}, 'darwin')('main');
+      const codeOf = (p: Promise<unknown>) => p.then(() => 'ok', (e: unknown) => (e instanceof Error && 'code' in e ? e.code : String(e)));
+      console.log(JSON.stringify({
+        hasKeychain: await hasUserKeychain(),
+        exists: await session.exists(),
+        check: await codeOf(session.check()),
+        read: await codeOf(session.read()),
+        write: await codeOf(session.write('token')),
+        remove: await codeOf(session.remove()),
+      }));
+    `;
+    const child = Bun.spawn([process.execPath, '-e', probe], {
+      env: { PATH: '/usr/bin:/bin', HOME: root },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const [output, errors, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expect([code, errors]).toEqual([0, '']);
+    expect(JSON.parse(output)).toEqual({
+      hasKeychain: false,
+      exists: false,
+      check: 'SESSION_LOCKED',
+      read: 'SESSION_LOCKED',
+      write: 'SESSION_LOCKED',
+      remove: 'SESSION_LOCKED',
+    });
+  },
+  15_000,
+);
+
+test.if(process.platform === 'darwin')(
   'a real keychain keeps the session, also while it is locked',
   async () => {
     const child = Bun.spawn(

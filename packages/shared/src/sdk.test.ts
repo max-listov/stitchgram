@@ -32,7 +32,13 @@ test('audit and revoke accept only UUID grant identifiers', () => {
 test('each kind of key has its own client with contract-derived methods', () => {
   const trusted = createStitchGramClient(owner);
   const limited = createStitchGramTestClient(runner);
-  expect(Object.keys(trusted)).toEqual(['account', 'testAdmin', 'keys', 'activity']);
+  expect(Object.keys(trusted)).toEqual([
+    'account',
+    'testAdmin',
+    'keys',
+    'key',
+    'activity',
+  ]);
   expect(Object.keys(limited)).toEqual(['test']);
   expect(Object.keys(trusted.account)).toEqual(Object.keys(telegramContract.endpoints));
   expect(Object.keys(trusted.testAdmin)).toEqual(

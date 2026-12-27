@@ -4,12 +4,17 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
   type Approval,
+  type ApprovalCaller,
+  type ApprovalRecipient,
   approval,
+  approvalCaller,
+  approvalRecipient,
   type ChatKey,
   type ChatKeyChat,
   type ChatKeyDraft,
   type ChatKeyUpdate,
   chatKey,
+  OPERATOR_APPROVAL_KEY,
 } from '@stitchgram/shared';
 import { defineSqliteMigrations, runSqliteMigrations } from 'stitchkit/application';
 import { AppError } from 'stitchkit/contract';
@@ -38,6 +43,16 @@ const migrations = defineSqliteMigrations([
     name: 'conversation',
     statements: ['ALTER TABLE approvals ADD COLUMN conversation TEXT'],
   },
+  {
+    version: 3,
+    name: 'one_shot_batch',
+    statements: [
+      'ALTER TABLE approvals ADD COLUMN account TEXT',
+      'ALTER TABLE approvals ADD COLUMN caller TEXT',
+      'ALTER TABLE approvals ADD COLUMN outside_allowlist INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE approvals ADD COLUMN items TEXT',
+    ],
+  },
 ]);
 
 const json = z.string().transform((value) => JSON.parse(value));
@@ -45,6 +60,10 @@ const valueRow = z.object({ value: json.pipe(chatKey) });
 const approvalRow = z.object({
   id: z.string(),
   key_id: z.string(),
+  account: z.string().nullable(),
+  caller: json.pipe(approvalCaller).nullable(),
+  outside_allowlist: z.number(),
+  items: json.pipe(z.array(approvalRecipient)).nullable(),
   operation: z.string(),
   chat: json,
   input: json.nullable(),
@@ -65,6 +84,12 @@ const decisionRow = approval.pick({ state: true, code: true }).extend({
 const refuse = (code: string, message: string, status = 403) =>
   new AppError(code, { message, status, retryable: false });
 
+function operatorLabel(caller: ApprovalCaller | null): string {
+  if (!caller) return 'Operator';
+  const parts = [caller.agent, caller.project, caller.session].filter(Boolean);
+  return parts.length ? parts.join(' · ') : 'Operator';
+}
+
 export type ApprovalResult = {
   state: 'succeeded' | 'refused' | 'failed' | 'unknown';
   code: string | null;
@@ -74,7 +99,13 @@ export type ApprovalResult = {
 export type ApprovalDraft = Pick<
   Approval,
   'operation' | 'chat' | 'fields' | 'messages' | 'conversation'
-> & { input: unknown };
+> & {
+  account?: string | null;
+  caller?: ApprovalCaller | null;
+  outsideAllowlist?: boolean;
+  items?: ApprovalRecipient[];
+  input: unknown;
+};
 
 /** Keys for chosen chats and the writes that wait for the owner. Tokens are stored only as hashes. */
 export class ChatKeyStore {
@@ -95,7 +126,7 @@ export class ChatKeyStore {
     // Telegram may have accepted a write that the previous process started. It is never sent again.
     this.db
       .query(
-        "UPDATE approvals SET state='unknown', code='PROCESS_INTERRUPTED', input=NULL, fields='[]', messages='[]', decided=? WHERE state='running'",
+        "UPDATE approvals SET state='unknown', code='PROCESS_INTERRUPTED', input=NULL, fields='[]', messages='[]', items=NULL, decided=? WHERE state='running'",
       )
       .run(this.now());
     this.sweep();
@@ -229,7 +260,7 @@ export class ChatKeyStore {
   ) {
     const { changes } = this.db
       .query(
-        `UPDATE approvals SET state='expired', code=?, input=NULL, fields='[]', messages='[]', decided=? WHERE state='waiting' AND ${where}`,
+        `UPDATE approvals SET state='expired', code=?, input=NULL, fields='[]', messages='[]', items=NULL, decided=? WHERE state='waiting' AND ${where}`,
       )
       .run(code, this.now(), value);
     if (!changes) return;
@@ -238,8 +269,10 @@ export class ChatKeyStore {
   }
   /** Refuses a request that cannot be saved: the key has ended, has no writes left or already waits for too many. */
   admit(keyId: string) {
-    const key = this.current(keyId);
-    this.room(key, true);
+    if (keyId !== OPERATOR_APPROVAL_KEY) {
+      const key = this.current(keyId);
+      this.room(key, true);
+    }
     const { open } = z
       .object({ open: z.number() })
       .parse(
@@ -263,14 +296,21 @@ export class ChatKeyStore {
       const id = crypto.randomUUID();
       const created = this.now();
       const expires = created + HOUR;
+      const account =
+        draft.account ??
+        (keyId === OPERATOR_APPROVAL_KEY ? null : this.get(keyId).account);
       this.db
         .query(
-          `INSERT INTO approvals(id,key_id,operation,chat,input,fields,messages,conversation,created,expires,state)
-				VALUES(?,?,?,?,?,?,?,?,?,?,'waiting')`,
+          `INSERT INTO approvals(id,key_id,account,caller,outside_allowlist,items,operation,chat,input,fields,messages,conversation,created,expires,state)
+				VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'waiting')`,
         )
         .run(
           id,
           keyId,
+          account,
+          draft.caller ? JSON.stringify(draft.caller) : null,
+          draft.outsideAllowlist ? 1 : 0,
+          draft.items?.length ? JSON.stringify(draft.items) : null,
           draft.operation,
           JSON.stringify(draft.chat),
           JSON.stringify(draft.input),
@@ -286,12 +326,33 @@ export class ChatKeyStore {
     return made;
   }
   private read(row: unknown) {
-    const { key_id, created, expires, input, result, ...rest } = approvalRow.parse(row);
-    const { id, name } = this.get(key_id);
+    const {
+      key_id,
+      account,
+      caller,
+      outside_allowlist,
+      items,
+      created,
+      expires,
+      input,
+      result,
+      ...rest
+    } = approvalRow.parse(row);
+    const keyInfo =
+      key_id === OPERATOR_APPROVAL_KEY
+        ? { id: OPERATOR_APPROVAL_KEY, name: operatorLabel(caller), account }
+        : (() => {
+            const key = this.get(key_id);
+            return { id: key.id, name: key.name, account: account ?? key.account };
+          })();
     return {
       approval: approval.parse({
         ...rest,
-        key: { id, name },
+        key: { id: keyInfo.id, name: keyInfo.name },
+        account: keyInfo.account,
+        ...(caller ? { caller } : {}),
+        ...(outside_allowlist ? { outsideAllowlist: true } : {}),
+        ...(items?.length ? { items } : {}),
         createdAt: created,
         expiresAt: expires,
       }),
@@ -337,11 +398,11 @@ export class ChatKeyStore {
       state === 'expired' && decided !== null ? Math.min(decided, expires) : decided;
     return { state, code, at };
   }
-  /** One request of this key. The request of another key does not exist for it. */
+  /** One request of this key (or any request for the operator). A chat key sees only its own requests. */
   own(keyId: string, id: string) {
     this.sweep();
     const found = this.find(id);
-    if (found.approval.key.id !== keyId)
+    if (keyId !== OPERATOR_APPROVAL_KEY && found.approval.key.id !== keyId)
       throw refuse('APPROVAL_NOT_FOUND', 'There is no request with this ID.', 404);
     return {
       id,
@@ -353,9 +414,12 @@ export class ChatKeyStore {
   decide(id: string, allow: boolean) {
     return this.take(id, allow ? 'running' : 'denied', allow ? null : 'OWNER_DENIED');
   }
-  /** The holder of the key no longer wants its write. */
+  /** The holder of the key (or the operator for its own request) no longer wants its write. */
   withdraw(keyId: string, id: string) {
-    this.own(keyId, id);
+    this.sweep();
+    const found = this.find(id);
+    if (found.approval.key.id !== keyId)
+      throw refuse('APPROVAL_NOT_FOUND', 'There is no request with this ID.', 404);
     this.take(id, 'withdrawn', 'WITHDRAWN');
   }
   /** Takes a waiting request once. An allowed one is marked as running before anything is sent, and the content of another one is erased. */
@@ -375,7 +439,7 @@ export class ChatKeyStore {
         );
       this.db
         .query(
-          `UPDATE approvals SET state=?, code=?, decided=?${state === 'running' ? '' : ", input=NULL, fields='[]', messages='[]'"} WHERE id=?`,
+          `UPDATE approvals SET state=?, code=?, decided=?${state === 'running' ? '' : ", input=NULL, fields='[]', messages='[]', items=NULL"} WHERE id=?`,
         )
         .run(state, code, this.now(), id);
       return { approval: this.find(id).approval, input: found.input };
@@ -388,7 +452,7 @@ export class ChatKeyStore {
     const text = result === undefined ? null : JSON.stringify(result);
     this.db
       .query(
-        "UPDATE approvals SET state=?, code=?, result=?, input=NULL, fields='[]', messages='[]', decided=? WHERE id=?",
+        "UPDATE approvals SET state=?, code=?, result=?, input=NULL, fields='[]', messages='[]', items=NULL, decided=? WHERE id=?",
       )
       .run(
         state,

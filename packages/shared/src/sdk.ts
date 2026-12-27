@@ -30,11 +30,13 @@ const operator: {
   account: typeof telegramContract;
   testAdmin: typeof testAdminContract;
   keys: typeof keysContract;
+  key: typeof keyContract;
   activity: typeof activityContract;
 } = {
   account: telegramContract,
   testAdmin: testAdminContract,
   keys: keysContract,
+  key: keyContract,
   activity: activityContract,
 };
 const holder: { account: typeof chatKeyOperations; key: typeof keyContract } = {
@@ -83,7 +85,7 @@ export function createStitchGramKeyClient(
   return createJsonPostClients(
     holder,
     clientConfig(options, 'chats'),
-    { chats: {}, telegram: {} },
+    { telegram: {} },
     checked,
   );
 }

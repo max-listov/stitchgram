@@ -159,12 +159,14 @@ struct ChatKeySheet: View {
   }
 }
 
-/// One write in full. The owner must see everything that the service will send.
+/// One write (or a 1..N batch of messages) in full. The owner must see everything that the service will send.
 struct RequestRow: View {
   let store: ServiceStore
   let request: Approval
-  /// `nil`: the account of the key is not connected.
+  /// `nil`: the account of the key or request is not connected.
   let account: String?
+  /// Human-readable sender account label (profile name / @username).
+  var accountLabel: String? = nil
   let now: Date
   /// Somebody asked for this write from outside, so the eye must find it.
   var isMarked = false
@@ -172,15 +174,35 @@ struct RequestRow: View {
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
-      Avatar(photos: store.photos.of(account), peer: request.chat.id, name: request.chat.title, size: 32)
+      if request.isBatch {
+        Image(systemName: "paperplane.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+          .frame(width: 32, height: 32).background(Color(nsColor: AppIdentity.blue).gradient, in: .circle).accessibilityHidden(true)
+      } else {
+        Avatar(photos: store.photos.of(account), peer: request.chat.id, name: request.chat.title, size: 32)
+      }
       VStack(alignment: .leading, spacing: 7) {
         VStack(alignment: .leading, spacing: 2) {
-          Text("\(request.title) · \(request.chat.title)").fontWeight(.medium)
-          Text([request.key.name, store.hasSeveralAccounts ? account ?? "account not connected" : nil, left].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+          HStack(spacing: 6) {
+            Text(request.isBatch ? request.title : "\(request.title) · \(request.chat.title)").fontWeight(.medium)
+            if !request.isBatch, let username = request.chat.username {
+              Text("@\(username)").font(.caption).foregroundStyle(.secondary)
+            }
+            if !request.isBatch, request.hasNewContacts {
+              newContactBadge
+            }
+          }
+          Text(metaLine).font(.caption).foregroundStyle(.secondary)
+          if let purpose = request.purposeText, !purpose.isEmpty {
+            Text(purpose).font(.callout).foregroundStyle(.secondary)
+          }
         }
-        if let text = request.text { quote(text) }
-        ForEach(request.messages, id: \.id) { message in
-          quote(message.text.isEmpty ? "Message \(message.id) without text" : message.text)
+        if !request.batchItems.isEmpty {
+          batchContent
+        } else {
+          if let text = request.text { quote(text) }
+          ForEach(request.messages, id: \.id) { message in
+            quote(message.text.isEmpty ? "Message \(message.id) without text" : message.text)
+          }
         }
         ForEach(request.details, id: \.name) { field in
           Text("\(Text(Approval.label(field.name)).foregroundStyle(.secondary))  \(Approval.value(field))").font(.callout)
@@ -195,6 +217,9 @@ struct RequestRow: View {
         } else {
           Text("Decide in the app on the service’s own Mac.").font(.caption).foregroundStyle(.secondary)
         }
+        if request.hasNewContacts {
+          Text("One-time approval · does not add recipients to your allowlist.").font(.caption2).foregroundStyle(.secondary)
+        }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -205,6 +230,51 @@ struct RequestRow: View {
         RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.18)).padding(.horizontal, -7).padding(.vertical, -4)
       }
     }
+  }
+
+  private var metaLine: String {
+    let senderAccount = (store.hasSeveralAccounts || request.account != nil)
+      ? "from \(accountLabel ?? account ?? "account not connected")"
+      : nil
+    return [request.callerSummary, senderAccount, left].compactMap { $0 }.joined(separator: " · ")
+  }
+
+  @ViewBuilder private var batchContent: some View {
+    if let shared = request.sharedBatchText {
+      quote(shared)
+      VStack(alignment: .leading, spacing: 5) {
+        ForEach(Array(request.batchItems.enumerated()), id: \.offset) { _, item in
+          recipientLine(item)
+        }
+      }
+      .padding(.top, 2)
+    } else {
+      VStack(alignment: .leading, spacing: 8) {
+        ForEach(Array(request.batchItems.enumerated()), id: \.offset) { _, item in
+          VStack(alignment: .leading, spacing: 4) {
+            if request.isBatch { recipientLine(item) }
+            quote(item.message)
+          }
+        }
+      }
+    }
+  }
+
+  private func recipientLine(_ item: API.ApprovalItem) -> some View {
+    HStack(spacing: 6) {
+      Avatar(photos: store.photos.of(account), peer: item.chat.id, name: item.chat.title, size: 20)
+      Text(item.chat.title).font(.callout.weight(.medium)).lineLimit(1)
+      if let username = item.chat.username {
+        Text("@\(username)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }
+      if item.outsideAllowlist { newContactBadge }
+    }
+  }
+
+  private var newContactBadge: some View {
+    Text("New contact").font(.caption2.weight(.medium)).foregroundStyle(.orange)
+      .padding(.horizontal, 6).padding(.vertical, 1.5)
+      .background(.orange.opacity(0.14), in: .capsule)
   }
 
   private func quote(_ text: String) -> some View {

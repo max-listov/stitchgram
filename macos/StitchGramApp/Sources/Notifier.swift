@@ -16,8 +16,10 @@ struct RequestWatch {
     let known = Dictionary(grouping: seen) { String($0.split(separator: "|")[0]) }
     let new = waiting.values.compactMap { requests -> StitchNotice? in
       guard requests.contains(where: { !seen.contains(Self.mark($0)) }), let first = requests.first else { return nil }
-      let body = requests.count == 1 ? "\(first.title) · \(first.chat.title)" : "\(requests.count) writes wait for your decision"
-      return StitchNotice(id: Self.notice(first.key.id), title: "\(first.key.name) asks to write", body: body, section: .access)
+      let body = requests.count == 1
+        ? "\(first.title) · \(first.recipientSummary)"
+        : "\(requests.count) writes wait for your decision"
+      return StitchNotice(id: Self.notice(first.key.id), title: "\(first.callerSummary) asks to write", body: body, section: .access)
     }
     seen = Set(requests.map(Self.mark))
     return (new.sorted { $0.id < $1.id }, known.keys.filter { waiting[$0] == nil }.map(Self.notice).sorted())

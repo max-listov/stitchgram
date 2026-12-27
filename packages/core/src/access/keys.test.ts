@@ -643,21 +643,28 @@ test('an approved press works only on the button that the owner saw', async () =
   expect((await held.as('/clickButton', { ...press, col: 7 })).status).toBe(404);
 });
 
-test('a request that cannot be sent is refused as a refusal, before the owner sees it', async () => {
+test('a chat key writing to a personal contact outside the allowlist asks the owner once without changing the allowlist', async () => {
   await using held = await withKey({
     writing: 'ask',
     chats: ['@nina_example', '@sam_example'],
     maxWrites: 1,
   });
-  const outside = await held.as('/sendMessage', { ...hello, channel: '@sam_example' });
-  expect([outside.status, codeOf(outside)]).toEqual([403, 'RECIPIENT_NOT_ALLOWED']);
-  expect(held.last()).toMatchObject({
-    outcome: 'refused',
-    code: 'RECIPIENT_NOT_ALLOWED',
+  const outsideId = await asked(held, '/sendMessage', {
+    ...hello,
+    channel: '@sam_example',
   });
-  expect(held.keyStore.waiting()).toBe(0);
-  const id = await asked(held);
-  expect((await held.send('/keys/decide', { id, allow: true }, app)).status).toBe(200);
+  expect(held.keyStore.waiting()).toBe(1);
+  expect(held.keyStore.approvals()[0]).toMatchObject({
+    id: outsideId,
+    outsideAllowlist: true,
+    chat: { id: '502', username: 'sam_example' },
+  });
+  expect(
+    (await held.send('/keys/decide', { id: outsideId, allow: true }, app)).status,
+  ).toBe(200);
+  expect(held.effects()).toHaveLength(1);
+  // Allowlist stays unchanged on disk.
+  expect(readFileSync(join(held.root, 'watch.json'), 'utf8')).not.toContain('502');
   const before = held.clients.main.requests.length;
   expect(
     codeOf(
@@ -892,8 +899,213 @@ test('an MCP client sees only the tools that its key can call', async () => {
   expect(await tools(writer, `Bearer ${writer.token}`)).toContain('sendMessage');
   const operator = await tools(writer, 'Bearer fixture-owner');
   expect(operator).toContain('issue_key');
+  expect(operator).toContain('sendMessages');
+  expect(operator).toContain('approval_key');
+  expect(operator).toContain('withdraw_key');
   expect(operator).not.toContain('decide_key');
-  expect(operator).not.toContain('approval_key');
+  expect(operator).not.toContain('status_key');
+});
+
+test('operator sendMessage to a new personal contact creates one-shot approval and cannot self-approve', async () => {
+  await using accounts = await twoAccounts({ answer: telegram });
+  const origin = encodeClientOrigin({
+    app: 'stitchgram',
+    via: 'cli',
+    harness: 'Antigravity',
+    session: 'm5:base-3',
+    conversation: 'conv-1',
+    cwd: '/tmp/projects/base',
+  });
+  const asked = await accounts.send(
+    '/sendMessage',
+    {
+      channel: '@sam_example',
+      message: 'What is your rate for 200 USD?',
+      purpose: 'Ask exchange rate',
+    },
+    { [clientOriginHeader]: origin },
+  );
+  expect([asked.status, codeOf(asked)]).toEqual([403, 'APPROVAL_REQUIRED']);
+  const approvalId = z
+    .string()
+    .parse(refusal.parse(JSON.parse(asked.text)).error.details?.approvalId);
+  expect(
+    accounts.clients.main.requests.filter((r) => r instanceof Api.messages.SendMessage),
+  ).toHaveLength(0);
+  const waiting = accounts.keyStore.approvals();
+  expect(waiting).toHaveLength(1);
+  expect(waiting[0]).toMatchObject({
+    id: approvalId,
+    key: { id: 'operator' },
+    account: String(fixture.me.id),
+    caller: { agent: 'Antigravity', project: 'base', session: 'm5:base-3' },
+    outsideAllowlist: true,
+    chat: { id: '502', username: 'sam_example' },
+    conversation: 'conv-1',
+  });
+  // Operator CLI/HTTP without the signed macOS app cannot self-approve on Darwin.
+  if (process.platform === 'darwin') {
+    const selfDecide = await accounts.send('/keys/decide', {
+      id: approvalId,
+      allow: true,
+    });
+    expect([selfDecide.status, codeOf(selfDecide)]).toEqual([403, 'OWNER_APP_REQUIRED']);
+  }
+  const wait = accounts.send('/key/approval', { id: approvalId, waitSeconds: 5 });
+  const decided = await accounts.send(
+    '/keys/decide',
+    { id: approvalId, allow: true },
+    app,
+  );
+  expect(decided.status).toBe(200);
+  expect(JSON.parse(decided.text)).toMatchObject({ id: approvalId, state: 'succeeded' });
+  expect(JSON.parse((await wait).text)).toMatchObject({
+    id: approvalId,
+    state: 'succeeded',
+    result: { ok: true, messageId: expect.any(Number) },
+  });
+  expect(
+    accounts.clients.main.requests.filter((r) => r instanceof Api.messages.SendMessage),
+  ).toHaveLength(1);
+  // Persistent allowlist was NOT modified: a second send still asks for approval.
+  expect(readFileSync(join(accounts.root, 'watch.json'), 'utf8')).not.toContain('502');
+  const second = await accounts.send('/sendMessage', {
+    channel: '@sam_example',
+    message: 'Second message',
+  });
+  expect([second.status, codeOf(second)]).toEqual([403, 'APPROVAL_REQUIRED']);
+});
+
+test('sendMessages batches 1..N recipients (same or different text) under one approval across accounts, with Deny and withdraw', async () => {
+  await using accounts = await twoAccounts({ answer: telegram });
+  // 1) Shared text to mixed recipients (new contact + allowlisted contact + channel) on main.
+  const sameRes = await accounts.send('/sendMessages', {
+    channels: ['@sam_example', '@nina_example', '@harbour_news'],
+    message: 'Hello everyone, checking rates',
+    purpose: 'Check rates in 3 chats',
+  });
+  expect([sameRes.status, codeOf(sameRes)]).toEqual([403, 'APPROVAL_REQUIRED']);
+  const sameId = z
+    .string()
+    .parse(refusal.parse(JSON.parse(sameRes.text)).error.details?.approvalId);
+  const queued = accounts.keyStore.approvals()[0];
+  expect(queued).toMatchObject({
+    id: sameId,
+    operation: 'sendMessages',
+    outsideAllowlist: true,
+    items: [
+      {
+        chat: { id: '502', username: 'sam_example' },
+        message: 'Hello everyone, checking rates',
+        outsideAllowlist: true,
+      },
+      {
+        chat: { id: '501', username: 'nina_example' },
+        message: 'Hello everyone, checking rates',
+        outsideAllowlist: false,
+      },
+      {
+        chat: { id: '-100700', username: 'harbour_news' },
+        message: 'Hello everyone, checking rates',
+        outsideAllowlist: false,
+      },
+    ],
+  });
+  expect(
+    accounts.clients.main.requests.filter((r) => r instanceof Api.messages.SendMessage),
+  ).toHaveLength(0);
+  const sameWait = accounts.send('/key/approval', { id: sameId, waitSeconds: 5 });
+  expect(
+    (await accounts.send('/keys/decide', { id: sameId, allow: true }, app)).status,
+  ).toBe(200);
+  const sameResult = JSON.parse((await sameWait).text);
+  expect(sameResult).toMatchObject({
+    id: sameId,
+    state: 'succeeded',
+    result: {
+      ok: true,
+      sent: 3,
+      failed: 0,
+      results: [
+        { channel: '502', status: 'sent', messageId: expect.any(Number) },
+        { channel: '501', status: 'sent', messageId: expect.any(Number) },
+        { channel: '-100700', status: 'sent', messageId: expect.any(Number) },
+      ],
+    },
+  });
+  expect(readFileSync(join(accounts.root, 'watch.json'), 'utf8')).not.toContain('502');
+  // 2) Different texts on the second account (`work`): routes strictly to `work`, zero calls to `main`.
+  const mainBefore = accounts.clients.main.requests.filter(
+    (r) => r instanceof Api.messages.SendMessage,
+  ).length;
+  const diffRes = await accounts.send(
+    '/sendMessages',
+    {
+      items: [
+        { channel: '@nina_example', message: 'Hi Nina from work' },
+        { channel: '@sam_example', message: 'Hi Sam from work' },
+      ],
+      purpose: 'Follow up from work account',
+    },
+    { 'x-stitchgram-account': 'work' },
+  );
+  expect([diffRes.status, codeOf(diffRes)]).toEqual([403, 'APPROVAL_REQUIRED']);
+  const diffId = z
+    .string()
+    .parse(refusal.parse(JSON.parse(diffRes.text)).error.details?.approvalId);
+  expect(accounts.keyStore.approvals()[0]).toMatchObject({
+    id: diffId,
+    account: '43',
+    items: [
+      { chat: { id: '501' }, message: 'Hi Nina from work', outsideAllowlist: true },
+      { chat: { id: '502' }, message: 'Hi Sam from work', outsideAllowlist: false },
+    ],
+  });
+  expect(
+    (await accounts.send('/keys/decide', { id: diffId, allow: true }, app)).status,
+  ).toBe(200);
+  const workSent = accounts.clients.work.requests.filter(
+    (r): r is Api.messages.SendMessage => r instanceof Api.messages.SendMessage,
+  );
+  expect(workSent.map((r) => r.message)).toEqual([
+    'Hi Nina from work',
+    'Hi Sam from work',
+  ]);
+  expect(
+    accounts.clients.main.requests.filter((r) => r instanceof Api.messages.SendMessage)
+      .length,
+  ).toBe(mainBefore);
+  // 3) Deny sends nothing and erases items.
+  const denyRes = await accounts.send('/sendMessages', {
+    channels: ['@sam_example'],
+    message: 'Do not send this',
+  });
+  const denyId = z
+    .string()
+    .parse(refusal.parse(JSON.parse(denyRes.text)).error.details?.approvalId);
+  const denied = await accounts.send('/keys/decide', { id: denyId, allow: false }, app);
+  expect(JSON.parse(denied.text)).toMatchObject({
+    id: denyId,
+    state: 'denied',
+    code: 'OWNER_DENIED',
+  });
+  expect(JSON.parse(denied.text).items).toBeUndefined();
+  expect(
+    accounts.clients.main.requests.filter((r) => r instanceof Api.messages.SendMessage)
+      .length,
+  ).toBe(mainBefore);
+  // 4) Withdraw cancels waiting operator batch.
+  const wdRes = await accounts.send('/sendMessages', {
+    channels: ['@nina_example'],
+    message: 'Cancel me',
+  });
+  const wdId = z
+    .string()
+    .parse(refusal.parse(JSON.parse(wdRes.text)).error.details?.approvalId);
+  expect((await accounts.send('/key/withdraw', { id: wdId })).status).toBe(200);
+  expect(
+    JSON.parse((await accounts.send('/key/approval', { id: wdId, waitSeconds: 0 })).text),
+  ).toMatchObject({ state: 'withdrawn', code: 'WITHDRAWN' });
 });
 
 test('the answer has no phone numbers or file access data', async () => {

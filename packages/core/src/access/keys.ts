@@ -1,4 +1,9 @@
-import { type ChatKeyChat, keyContract, keysContract } from '@stitchgram/shared';
+import {
+  type ChatKeyChat,
+  keyContract,
+  keysContract,
+  OPERATOR_APPROVAL_KEY,
+} from '@stitchgram/shared';
 import type { RuntimeContext } from 'stitchkit/contract';
 import { AppError, implement, type ServiceDef } from 'stitchkit/server';
 import type { CallOrigin } from '../activity/journal';
@@ -17,8 +22,12 @@ export interface KeysSource {
   findUsername(username: string): Promise<KnownPeer | null>;
   /** Finds a chat that is not in the account's list by its ID. */
   findId(id: string): Promise<KnownPeer | null>;
-  /** Runs one account operation on the account of the key and records it in the journal. */
-  call(operation: string, ctx: RuntimeContext): Promise<unknown>;
+  /** Runs one account operation on the account of the approval and records it in the journal. */
+  call(
+    operation: string,
+    ctx: RuntimeContext,
+    accountId: string | null,
+  ): Promise<unknown>;
   wait: OperationRunner;
   trusted?: typeof fromOwnerApp;
 }
@@ -86,6 +95,15 @@ export function keyServices(source: KeysSource): { keys: ServiceDef; key: Servic
       });
     return principal.keyId;
   };
+  const approver = (ctx: RuntimeContext) => {
+    const principal = principalOf(ctx);
+    if (principal?.kind === 'chats') return principal.keyId;
+    if (principal?.kind === 'operator') return OPERATOR_APPROVAL_KEY;
+    throw new AppError('FORBIDDEN', {
+      message: 'This operation needs an account or chat key.',
+      status: 403,
+    });
+  };
 
   return {
     keys: implement(keysContract, {
@@ -124,10 +142,10 @@ export function keyServices(source: KeysSource): { keys: ServiceDef; key: Servic
     key: implement(keyContract, {
       status: (ctx) => store.current(holder(ctx)),
       approval: async (ctx) => {
-        const keyId = holder(ctx);
+        const keyId = approver(ctx);
         const { id, waitSeconds } = ctx.input;
         const open = () => ['waiting', 'running'].includes(store.own(keyId, id).state);
-        store.current(keyId);
+        if (keyId !== OPERATOR_APPROVAL_KEY) store.current(keyId);
         if (waitSeconds > 0 && open())
           await source.wait(
             (signal) => decision(store, open, waitSeconds * 1000, signal),
@@ -136,7 +154,7 @@ export function keyServices(source: KeysSource): { keys: ServiceDef; key: Servic
         return store.own(keyId, id);
       },
       withdraw: (ctx) => {
-        store.withdraw(holder(ctx), ctx.input.id);
+        store.withdraw(approver(ctx), ctx.input.id);
         return { ok: true };
       },
     }),

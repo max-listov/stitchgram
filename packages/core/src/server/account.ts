@@ -1,5 +1,5 @@
 import { AppError } from 'stitchkit/contract';
-import type { TelegramClient } from 'teleproto';
+import { type TelegramClient, utils } from 'teleproto';
 import { z } from 'zod';
 import { guardChatKeys } from '../access/key-guard';
 import type { ChatKeyStore } from '../access/key-store';
@@ -19,12 +19,14 @@ import { readEventConfig } from '../events/config';
 import { createTelegramEventResources } from '../events/resource';
 import { type OperationRunner, operationInvoker } from '../service/invoke';
 import { telegramService } from '../service/telegram';
+import { requireOwnMessages } from '../telegram/chat';
 import { untilAborted } from '../telegram/client';
 import {
   observeTelegramConnection,
   TelegramUnavailableError,
 } from '../telegram/connection';
-import { guardRecipients, outboundPeer } from '../telegram/send-policy';
+import { peer } from '../telegram/peer';
+import { guardRecipients, inspectOutboundPeer } from '../telegram/send-policy';
 import { recipientList } from '../telegram/watch-config';
 import { testingServices } from '../testing/service';
 import type { TestStore } from '../testing/store';
@@ -178,12 +180,38 @@ export function telegramAccount(options: {
             peers,
             findUsername: findByName,
             // Nothing is sent here, so a failure is a refusal or a failed read and never an unconfirmed write.
-            assertRecipient: (id) =>
+            inspectRecipient: (id) =>
               operationInvoker(run, { account: files.name })(
                 'getChat',
+                z.object({
+                  id: z.string(),
+                  title: z.string(),
+                  username: z.string().nullable(),
+                  personal: z.boolean(),
+                  outsideAllowlist: z.boolean(),
+                }),
+                async () => {
+                  const { entity, personal, outsideAllowlist } =
+                    await inspectOutboundPeer(connected, id);
+                  const peerId = utils.getPeerId(entity);
+                  const described = describePeer(peerId, undefined, entity);
+                  if (described) peers.add(described);
+                  return {
+                    id: described?.id ?? peerId,
+                    title: described?.title ?? peerId,
+                    username: described?.username ?? null,
+                    personal,
+                    outsideAllowlist,
+                  };
+                },
+              ),
+            checkQuoted: (id, messageIds) =>
+              operationInvoker(run, { account: files.name })(
+                'getMessages',
                 z.void(),
                 async () => {
-                  await outboundPeer(connected, id);
+                  const entity = await peer(connected, id);
+                  await requireOwnMessages(connected, entity, messageIds);
                 },
               ),
           },

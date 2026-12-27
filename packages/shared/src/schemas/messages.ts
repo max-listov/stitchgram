@@ -119,6 +119,60 @@ export const messageInputs = operationInputs({
         p.commentOn === undefined || (p.replyTo === undefined && p.topicId === undefined),
       'commentOn cannot be combined with replyTo or topicId',
     ),
+  sendMessages: z
+    .strictObject({
+      channels: z
+        .array(channel)
+        .min(1)
+        .max(50)
+        .optional()
+        .describe('Recipients (1..50) that all get the same shared message'),
+      items: z
+        .array(
+          z.strictObject({
+            channel,
+            message: z
+              .string()
+              .min(1)
+              .optional()
+              .describe('Text for this recipient; omit to use the shared message'),
+            parseMode,
+            ...delivery,
+            linkPreview: z.boolean().optional(),
+          }),
+        )
+        .min(1)
+        .max(50)
+        .optional()
+        .describe(
+          'Per-recipient messages (1..50). Omit item.message to use the shared message',
+        ),
+      message: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('Shared text sent to every recipient without its own message'),
+      parseMode,
+      silent: z.boolean().default(false).describe('Deliver without a sound'),
+      scheduleAt: time
+        .optional()
+        .describe('Send later; each result is a scheduled message'),
+      linkPreview: z.boolean().default(true),
+    })
+    .refine(
+      (p) => (p.channels !== undefined) !== (p.items !== undefined),
+      'provide either channels or items, not both',
+    )
+    .refine(
+      (p) => p.channels === undefined || p.message !== undefined,
+      'message is required when using channels',
+    )
+    .refine(
+      (p) =>
+        p.items === undefined ||
+        p.items.every((item) => item.message !== undefined || p.message !== undefined),
+      'each item needs its own message or a shared message',
+    ),
   editMessage: base
     .extend({
       messageId: id,
@@ -334,6 +388,23 @@ export const messageOutputs = {
       .string()
       .optional()
       .describe('Set for a comment: the discussion group that has this message'),
+  }),
+  sendMessages: z.object({
+    ok: z.boolean(),
+    sent: z.number().int().nonnegative(),
+    failed: z.number().int().nonnegative(),
+    results: z.array(
+      z.object({
+        channel: z.string(),
+        title: z.string(),
+        username: z.string().nullable(),
+        status: z.enum(['sent', 'failed']),
+        messageId: id.optional(),
+        scheduledFor,
+        code: z.string().optional(),
+        error: z.string().optional(),
+      }),
+    ),
   }),
   editMessage: messageResult,
   deleteMessages: z.object({ ok, deleted: messageIds }),

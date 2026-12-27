@@ -38,6 +38,11 @@ const described = z.object({
   title: z.string().max(200).optional().catch(undefined),
   messageIds: z.array(z.unknown()).optional().catch(undefined),
   files: z.array(z.unknown()).optional().catch(undefined),
+  channels: z.array(peer).optional().catch(undefined),
+  items: z
+    .array(z.object({ channel: peer.optional().catch(undefined) }))
+    .optional()
+    .catch(undefined),
   action: z.object({ operation: z.string() }).optional().catch(undefined),
   method: z.string().optional().catch(undefined),
   purpose: z.string().trim().min(1).max(160).optional().catch(undefined),
@@ -69,7 +74,8 @@ export function describeCall(
   raw: unknown,
 ): Subject {
   const input = described.safeParse(raw).data ?? {};
-  const items = input.messageIds?.length ?? input.files?.length ?? null;
+  const batchCount = input.items?.length ?? input.channels?.length;
+  const items = batchCount ?? input.messageIds?.length ?? input.files?.length ?? null;
   if (serviceName === testRunnerContract.meta.prefix) {
     const action = journalAction(input.action?.operation);
     return {
@@ -120,16 +126,29 @@ export function describeCall(
       items: null,
       purpose: null,
     };
+  const singleBatchTarget =
+    operation === 'sendMessages' && batchCount === 1
+      ? (input.channels?.[0] ?? input.items?.[0]?.channel)
+      : undefined;
   return {
     service: 'account',
     operation,
     action: journalAction(input.method ?? memberAction.safeParse(raw).data?.action),
     kind: accountKind(operation),
     target: journalTarget(
-      input.to ?? input.channel ?? input.params?.peer ?? input.params?.channel,
+      input.to ??
+        input.channel ??
+        singleBatchTarget ??
+        input.params?.peer ??
+        input.params?.channel,
     ),
-    // Nothing else tells which chat was made.
-    targetTitle: operation === 'createChat' ? (input.title ?? null) : null,
+    // Nothing else tells which chat was made, or how many chats a batch targets.
+    targetTitle:
+      operation === 'createChat'
+        ? (input.title ?? null)
+        : operation === 'sendMessages' && batchCount && batchCount > 1
+          ? `${batchCount} chats`
+          : null,
     items,
     purpose: input.purpose ?? null,
   };

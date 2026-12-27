@@ -81,10 +81,19 @@ const onFailure = (account: string) => (error: unknown) =>
 
 const keys: Parameters<typeof telegramAccount>[0]['keys'] = {
   store: keyStore,
-  call(operation, ctx) {
+  call(operation, ctx, accountId) {
     if (!accountCalls) throw new Error('The account service is not ready');
     const method = accountCalls.methods[operation];
     if (!method) throw new Error(`Unknown account operation: ${operation}`);
+    if (accountId && ctx.principal && typeof ctx.principal === 'object') {
+      const targetAccount = accounts.find(({ id }) => id === accountId);
+      if (!targetAccount) {
+        return Promise.reject(
+          new Error(`The account ${accountId} of this approval is not connected`),
+        );
+      }
+      return Promise.resolve(method.handler({ ...ctx, accounts: [targetAccount.name] }));
+    }
     return Promise.resolve(method.handler(ctx));
   },
 };
@@ -254,8 +263,10 @@ const steps = agentSteps({
   store,
   owner,
   approvals: () => keyStore.approvals(),
-  accountOf: (keyId) =>
-    accounts.find(({ id }) => id === keyStore.get(keyId).account)?.name ?? null,
+  accountOf: (one) => {
+    const accountId = one.account ?? keyStore.get(one.key.id).account;
+    return accounts.find(({ id }) => id === accountId)?.name ?? null;
+  },
   chat: (name, target) =>
     accounts.find((account) => account.name === name)?.activity?.chat(target) ?? null,
   desktop:

@@ -37,6 +37,7 @@ struct Verb {
 
   static let known: [String: Verb] = [
     "sendMessage": Verb("Sent message", "Send message", "paperplane.fill"),
+    "sendMessages": Verb("Sent messages", "Send messages", "paperplane.fill"),
     "editMessage": Verb("Edited message", "Edit message", "pencil"),
     "deleteMessages": Verb("Deleted messages", "Delete messages", "trash.fill"),
     "forwardMessages": Verb("Forwarded messages", "Forward messages", "arrowshape.turn.up.right.fill"),

@@ -3,7 +3,7 @@ title: Keys for chosen chats
 description: Give an agent or a program a few chats instead of the whole account, and approve what it writes.
 status: active
 created: 2026-12-22 16:46 +04:00
-updated: 2026-12-26 13:41 +04:00
+updated: 2026-12-27 13:01 +04:00
 type: architecture
 ---
 
@@ -42,7 +42,7 @@ The holder calls the same [account operations](account-operations.md) over HTTP,
 | Group | Operations |
 | --- | --- |
 | Read | `getMe`, `getChat`, `iterDialogs`, `unreadDialogs`, `listMembers`, `listTopics`, `getMessages`, `iterMessages`, `waitForMessage`, `getButtons`, `listScheduled` |
-| Write | `sendMessage`, `sendPoll`, `editMessage`, `deleteMessages`, `deleteScheduled`, `saveDraft`, `forwardMessages`, `react`, `pinMessage`, `markRead`, `clickButton` |
+| Write | `sendMessage`, `sendMessages`, `sendPoll`, `editMessage`, `deleteMessages`, `deleteScheduled`, `saveDraft`, `forwardMessages`, `react`, `pinMessage`, `markRead`, `clickButton` |
 
 Everything else is closed: search across the account, contacts, chat management, files, archives, events and methods called by name. The [rules](../../packages/core/src/access/key-rules.ts) name every operation, and the compiler asks for a decision about each new one.
 
@@ -55,13 +55,19 @@ Everything else is closed: search across the account, contacts, chat management,
 
 ## Approve a write
 
-With `writing: ask`, a write does not go to Telegram. The holder gets `APPROVAL_REQUIRED` with an `approvalId`, and the request appears to you with the chat, the full text, every field that differs from its default and the messages it touches. A long message is cut after 300 characters and ends with “…”.
+Owner approval covers three cases through one queue and one Touch ID confirmation:
 
-1. The holder calls `approval_key` with the ID. It waits up to 60 seconds for the decision and can be called again.
-2. You allow or deny the write.
-3. **The service sends an allowed write itself, one time.** The holder must not repeat the call. The result comes from `approval_key`.
+- A chat key with `writing: ask` requesting any write.
+- Any caller (including an operator profile) calling `sendMessage` to a personal contact outside `replyAllowlist`.
+- Any caller requesting a batch of 1 to 50 messages (`sendMessages`, with either a shared `message` across `channels` or per-recipient `items`), to any recipients on any connected account.
 
-A holder that no longer wants the write takes it back with `withdraw_key` and the same ID. After your decision this is refused.
+The call does not go to Telegram immediately. The caller gets `APPROVAL_REQUIRED` with one `approvalId`, and the request appears to you with the caller (agent, project, session), the account, the recipient(s) (marking new personal contacts outside the allowlist), the message text(s), every non-default field and any touched messages. A long previewed message is cut after 300 characters and ends with “…”.
+
+1. The caller calls `approval_key` with the `approvalId` (works for both operator profiles and chat keys). It waits up to 60 seconds for the decision and can be called again.
+2. You allow (with Touch ID on macOS) or deny the request once.
+3. **The service sends the approved message or batch itself, one time, without adding recipients to `replyAllowlist`.** The caller must not repeat the call. The result (including per-recipient delivery statuses for `sendMessages`) comes from `approval_key`.
+
+A caller that no longer wants the pending write takes it back with `withdraw_key` and the same ID. After your decision this is refused.
 
 Before it sends, the service checks the key, its chats, its limits and the recipient list again. The write that goes out is the stored one. The holder cannot change it after you have read it. For a button you see its label. If the bot changes that button before your decision, the press is refused.
 
